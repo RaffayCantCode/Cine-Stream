@@ -659,13 +659,13 @@ export const FRANCHISES: FranchiseDefinition[] = [
     backdrop_path: "/3GQKYh6Trm8pxd2AypovoYQf4Ay.jpg",
     poster_path: "/xUfRZu2mi8jH6SzQEJGP6tjBuYj.jpg",
     items: [
-      { id: 101922, media_type: "anime", anilist_id: 101922, episodes: 26, title: "Demon Slayer: Season 1", release_date: "2019-04-06", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-WBsBl0ClmgYL.jpg", tmdb_id: 85937, tmdb_season_number: 1 },
-      { id: 112151, media_type: "anime", tmdb_type: "movie", anilist_id: 112151, episodes: 1, title: "Mugen Train (Movie)", release_date: "2020-10-16", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx112151-1qlQwPB1RrJe.png", tmdb_id: 635302 },
-      { id: 129874, media_type: "anime", anilist_id: 129874, episodes: 7, title: "Mugen Train Arc", release_date: "2021-10-10", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx129874-g6ZKXB94Hui1.jpg", tmdb_id: 85937, tmdb_season_number: 2 },
-      { id: 142329, media_type: "anime", anilist_id: 142329, episodes: 11, title: "Entertainment District Arc", release_date: "2021-12-05", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx142329-kET1PIXJv2eW.jpg", tmdb_id: 85937, tmdb_season_number: 3 },
-      { id: 145139, media_type: "anime", anilist_id: 145139, episodes: 11, title: "Swordsmith Village Arc", release_date: "2023-04-09", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx145139-rRimpHGWLhym.png", tmdb_id: 85937, tmdb_season_number: 4 },
-      { id: 166240, media_type: "anime", anilist_id: 166240, episodes: 8, title: "Hashira Training Arc", release_date: "2024-05-12", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx166240-PBV7zukIHW7V.png", tmdb_id: 85937, tmdb_season_number: 5 },
-      { id: 178788, media_type: "anime", tmdb_type: "movie", anilist_id: 178788, episodes: 1, title: "Infinity Castle (Movie)", release_date: "2025-07-18", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx178788-zm3gtpB9TpRt.jpg", tmdb_id: 1311031 },
+      { id: 101922, media_type: "anime", anilist_id: 101922, episodes: 26, title: "Demon Slayer: Season 1", release_date: "2019-04-06", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-WBsBl0ClmgYL.jpg", tmdb_id: 85937, tmdb_season_number: 1, episode_offset: 0, season_label: "Season 1" },
+      { id: 112151, media_type: "anime", tmdb_type: "movie", anilist_id: 112151, episodes: 1, title: "Mugen Train (Movie)", release_date: "2020-10-16", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx112151-1qlQwPB1RrJe.png", tmdb_id: 635302, season_label: "Movie 1" },
+      { id: 129874, media_type: "anime", anilist_id: 129874, episodes: 7, title: "Mugen Train Arc", release_date: "2021-10-10", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx129874-g6ZKXB94Hui1.jpg", tmdb_id: 85937, tmdb_season_number: 2, episode_offset: 0, season_label: "Season 2" },
+      { id: 142329, media_type: "anime", anilist_id: 142329, episodes: 11, title: "Entertainment District Arc", release_date: "2021-12-05", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx142329-kET1PIXJv2eW.jpg", tmdb_id: 85937, tmdb_season_number: 3, episode_offset: 0, season_label: "Season 3" },
+      { id: 145139, media_type: "anime", anilist_id: 145139, episodes: 11, title: "Swordsmith Village Arc", release_date: "2023-04-09", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx145139-rRimpHGWLhym.png", tmdb_id: 85937, tmdb_season_number: 4, episode_offset: 0, season_label: "Season 4" },
+      { id: 166240, media_type: "anime", anilist_id: 166240, episodes: 8, title: "Hashira Training Arc", release_date: "2024-05-12", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx166240-PBV7zukIHW7V.png", tmdb_id: 85937, tmdb_season_number: 5, episode_offset: 0, season_label: "Season 5" },
+      { id: 178788, media_type: "anime", tmdb_type: "movie", anilist_id: 178788, episodes: 1, title: "Infinity Castle (Movie)", release_date: "2025-07-18", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx178788-zm3gtpB9TpRt.jpg", tmdb_id: 1311031, season_label: "Movie 2" },
     ]
   },
   {
@@ -920,13 +920,27 @@ const ANIME_FRANCHISE_ALIASES: Record<string, string[]> = {
 
 export function getFranchiseAnimeItem(idOrTmdbId: number | string): FranchiseItem | null {
   if (!idOrTmdbId) return null;
+  const rawStr = String(idOrTmdbId).trim();
+  const isExplicitTmdb = rawStr.startsWith("tmdb-");
   const numId = typeof idOrTmdbId === "number"
     ? idOrTmdbId
-    : parseInt(String(idOrTmdbId).replace(/^tmdb-/, "").split("-")[0], 10);
+    : parseInt(rawStr.replace(/^tmdb-/, "").split("-")[0], 10);
   if (isNaN(numId) || numId <= 0) return null;
+
+  // 1. Match by exact AniList / item ID first so shared tmdb_id on Season 1 never hijacks another ID
+  if (!isExplicitTmdb) {
+    for (const franchise of FRANCHISES) {
+      const item = (franchise.items || []).find(
+        i => i.media_type === "anime" && (i.anilist_id === numId || i.id === numId)
+      );
+      if (item) return item;
+    }
+  }
+
+  // 2. Fallback: match by tmdb_id
   for (const franchise of FRANCHISES) {
     const item = (franchise.items || []).find(
-      i => i.media_type === "anime" && (i.anilist_id === numId || i.id === numId || i.tmdb_id === numId)
+      i => i.media_type === "anime" && i.tmdb_id === numId
     );
     if (item) return item;
   }

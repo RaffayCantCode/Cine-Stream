@@ -568,17 +568,30 @@ export async function GET(
 
       // 2. Curated franchise mapping check FIRST — curated mappings (e.g. Naruto Shippuden = tmdb 31910 S1)
       // are authoritative and must never be overwritten by AniZip defaults or franchise list index!
+      // Always check exact AniList/season ID match across ALL curated nodes first so a shared tmdbId
+      // on Season 1 (e.g. Demon Slayer 85937, AOT 1429, MHA 65930, JJK 95479) never hijacks Season 2+!
       const curatedNodes = getCuratedAnimeFranchiseNodes(
         Number(season.id) || Number(targetSeasonId) || Number(id),
         season.name || meta?.anime?.name
       );
-      const curatedItem = curatedNodes?.find((n: any) =>
-        String(n.id) === String(season.id) ||
-        String(n.anilistId) === String(season.id) ||
-        String(n.id) === String(targetSeasonId) ||
-        String(n.anilistId) === String(targetSeasonId) ||
-        (tmdbId != null && n.tmdbId != null && String(n.tmdbId) === String(tmdbId) && (n.tmdbSeasonNumber == null || n.tmdbSeasonNumber === 1))
-      );
+      const curatedItem =
+        curatedNodes?.find((n: any) =>
+          String(n.id) === String(season.id) ||
+          String(n.anilistId) === String(season.id) ||
+          String(n.id) === String(targetSeasonId) ||
+          String(n.anilistId) === String(targetSeasonId)
+        ) ||
+        curatedNodes?.find((n: any) => {
+          if (tmdbId == null || n.tmdbId == null || String(n.tmdbId) !== String(tmdbId)) return false;
+          if (tmdbSeasonNum != null && !isNaN(tmdbSeasonNum) && n.tmdbSeasonNumber != null) {
+            return (
+              Number(n.tmdbSeasonNumber) === Number(tmdbSeasonNum) &&
+              Number(n.episodeOffset || 0) === Number(episodeOffset || 0)
+            );
+          }
+          const sameTmdbCount = curatedNodes.filter((x: any) => String(x.tmdbId) === String(tmdbId)).length;
+          return sameTmdbCount === 1 && (n.tmdbSeasonNumber == null || n.tmdbSeasonNumber === 1);
+        });
       if (curatedItem) {
         if (curatedItem.tmdbId) tmdbId = curatedItem.tmdbId;
         if (curatedItem.tmdbSeasonNumber != null) {
