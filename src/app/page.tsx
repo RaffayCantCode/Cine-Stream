@@ -3,9 +3,9 @@ export const runtime = 'edge';
 
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { ChevronLeft, ChevronRight, Flame, Star, TrendingUp, Clock, Sparkles, Layers, Film, Tv, Heart, Trophy, Bookmark, Play, Clapperboard, Compass, Zap, Award } from "lucide-react";
 import { fetchJson, filterReleasedSafeContent, isTmdbAnime, filterExcludeAnime } from "@/lib/utils";
-import { PROVIDERS } from "@/lib/providers";
 import type { AnimeItem } from "@/components/AnimeCard";
 import { fetchClientAnime } from "@/lib/anilist-client";
 import { HeroBanner } from "@/components/HeroBanner";
@@ -13,24 +13,32 @@ import { HeroSkeleton } from "@/components/HeroSkeleton";
 import { HeroAnnouncement } from "@/components/HeroAnnouncement";
 import { MediaRow } from "@/components/MediaRow";
 import { AnimeRow } from "@/components/AnimeRow";
-import { CurrentUpcomingTvRow } from "@/components/CurrentUpcomingTvRow";
-import { HomeCalendarShortsHub } from "@/components/HomeCalendarShortsHub";
-import { ProviderIcon } from "@/components/ProviderIcon";
-import { ContinueWatching } from "@/components/ContinueWatching";
-import { BecauseYouWatchedRow } from "@/components/BecauseYouWatchedRow";
 import { Sidebar } from "@/components/Sidebar";
-import { TrendingProvidersHub } from "@/components/TrendingProvidersHub";
-import { FRANCHISES } from "@/lib/franchises";
 import { usePageContentReady } from "@/lib/pageLoad";
 import { useTheme } from "@/context/ThemeContext";
 
-const INITIAL_COLLECTIONS = FRANCHISES.map(f => ({
-  id: f.id,
-  name: f.name,
-  overview: f.overview,
-  poster_path: f.poster_path,
-  backdrop_path: f.backdrop_path,
-}));
+const ContinueWatching = dynamic(
+  () => import("@/components/ContinueWatching").then((m) => m.ContinueWatching),
+  { ssr: false }
+);
+const BecauseYouWatchedRow = dynamic(
+  () => import("@/components/BecauseYouWatchedRow").then((m) => m.BecauseYouWatchedRow),
+  { ssr: false }
+);
+const CurrentUpcomingTvRow = dynamic(
+  () => import("@/components/CurrentUpcomingTvRow").then((m) => m.CurrentUpcomingTvRow),
+  { ssr: false }
+);
+const HomeCalendarShortsHub = dynamic(
+  () => import("@/components/HomeCalendarShortsHub").then((m) => m.HomeCalendarShortsHub),
+  { ssr: false }
+);
+const TrendingProvidersHub = dynamic(
+  () => import("@/components/TrendingProvidersHub").then((m) => m.TrendingProvidersHub),
+  { ssr: false }
+);
+
+const INITIAL_COLLECTIONS: any[] = [];
 
 const TRENDING_ACCENT_ICON = <TrendingUp className="w-5 h-5 text-red-500" />;
 const STAR_ACCENT_ICON = <Star className="w-5 h-5 text-amber-400 fill-amber-400" />;
@@ -590,7 +598,7 @@ const FranchiseCard = memo(function FranchiseCard({
   const initialSrc = col.poster_path
     ? col.poster_path.startsWith("http")
       ? col.poster_path
-      : `https://image.tmdb.org/t/p/w780${col.poster_path}`
+      : `https://image.tmdb.org/t/p/w342${col.poster_path}`
     : null;
 
   const [imgSrc, setImgSrc] = useState<string | null>(initialSrc);
@@ -724,9 +732,12 @@ export default function Home() {
   const [heroTopRatedFeed, setHeroTopRatedFeed] = useState<MediaItem[]>(() => globalHomeCache?.heroTopRatedFeed || []);
   const [heroFeed, setHeroFeed] = useState<MediaItem[]>(() => globalHomeCache?.heroFeed || []);
   const [heroPool, setHeroPool] = useState<MediaItem[]>(() => {
-    // Only reuse heroPool immediately on SPA back-navigation; fresh reloads build a randomized hero pool.
     if (globalHomeCache?.heroPool && globalHomeCache.heroPool.length > 0) {
       return orderHeroPool(globalHomeCache.heroPool);
+    }
+    const storedHero = loadHomeFeedFromStorage()?.heroPool;
+    if (storedHero && storedHero.length > 0) {
+      return orderHeroPool(storedHero);
     }
     return [];
   });
@@ -1428,54 +1439,10 @@ export default function Home() {
     }
   }, [activeBackdropUrl, ambientBackdrop.current]);
 
-  // ── Artwork verification gate: Ensure artwork is decoded before revealing HeroBanner ──
+  // ── Hero renders immediately (native fetchPriority="high" image pipeline, zero JS decode stall) ──
   useEffect(() => {
-    if (!hero) {
-      setHeroArtworkReady(false);
-      return;
-    }
-
-    const bg = hero.backdrop_path || hero.poster_path;
-    if (!bg) {
-      setHeroArtworkReady(true);
-      return;
-    }
-
-    const bgUrl = bg.startsWith("http") ? bg : `https://image.tmdb.org/t/p/w1280${bg}`;
-    let isCancelled = false;
-
-    // Safety timeout: Maximum 1.5s skeleton display so slow network doesn't block indefinitely
-    const timer = setTimeout(() => {
-      if (!isCancelled) setHeroArtworkReady(true);
-    }, 1500);
-
-    if (typeof window !== "undefined") {
-      const img = new Image();
-      img.src = bgUrl;
-      img.onload = () => {
-        if (isCancelled) return;
-        clearTimeout(timer);
-        setHeroArtworkReady(true);
-      };
-      img.onerror = () => {
-        if (isCancelled) return;
-        clearTimeout(timer);
-        setHeroArtworkReady(true);
-      };
-
-      if (img.complete) {
-        clearTimeout(timer);
-        setHeroArtworkReady(true);
-      }
-    } else {
-      setHeroArtworkReady(true);
-    }
-
-    return () => {
-      isCancelled = true;
-      clearTimeout(timer);
-    };
-  }, [hero?.id, hero?.backdrop_path]);
+    setHeroArtworkReady(Boolean(hero));
+  }, [hero]);
 
   // ── Modular Progressive Hydration of Sections Below the Hero ─────────
   useEffect(() => {

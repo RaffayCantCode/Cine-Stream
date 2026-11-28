@@ -1,6 +1,11 @@
 import { AnimeItem } from "@/components/AnimeCard";
-import { cleanAnimeDescription } from "@/lib/anime-fetch";
-import { fetchKitsuClientAnime } from "@/lib/kitsu";
+
+function cleanAnimeDescription(html?: string | null): string {
+  return (html || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\s*\(?\s*Source\s*[::\u0026]\s*[^)]*\)?\s*$/i, "")
+    .trim();
+}
 
 const ANILIST_API = "https://graphql.anilist.co";
 
@@ -140,11 +145,13 @@ async function clientAnilistQuery(query: string, variables: Record<string, any>,
 }
 
 const clientAnimeCache = new Map<string, { data: { items: AnimeItem[]; hasMore: boolean }; expires: number }>();
+const inFlightAnimeRequests = new Map<string, Promise<{ items: AnimeItem[]; hasMore: boolean }>>();
 const CLIENT_ANIME_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const CLIENT_CACHE_VERSION = "v33-anime-filters-fix";
 
 export function invalidateClientAnimeCache(): void {
   clientAnimeCache.clear();
+  inFlightAnimeRequests.clear();
   if (typeof window !== "undefined") {
     try {
       for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -165,6 +172,60 @@ function isCacheFromPrimarySources(items: AnimeItem[]): boolean {
     const id = String(item.id || "");
     return !id.startsWith("kitsu-");
   });
+}
+
+/**
+ * Synchronously peeks the in-memory or sessionStorage anime cache so `/anime`
+ * can paint its real poster grid on Frame 1 with zero skeleton flash.
+ */
+export function peekClientAnime(
+  category: string,
+  page = 1,
+  genre = "",
+  q = "",
+  filters?: AnimeBrowseFilters
+): { items: AnimeItem[]; hasMore: boolean } | null {
+  const fYear = filters?.year ? Number(filters.year) : null;
+  const fFormat = filters?.format || null;
+  const fStatus = filters?.status || null;
+  const fSeason = filters?.season || null;
+  const fSort = filters?.sort || null;
+  const hasAdvancedFilters = Boolean(fYear || fFormat || fStatus || fSeason || fSort);
+  const filterKey = hasAdvancedFilters
+    ? `_y${fYear || ""}_f${fFormat || ""}_st${fStatus || ""}_se${fSeason || ""}_so${fSort || ""}`
+    : "";
+  const cacheKey = `anime_${category}_${page}_${genre}_${q}${filterKey}`;
+  const versionedKey = `sv_client_${CLIENT_CACHE_VERSION}_${cacheKey}`;
+
+  const cachedMemory = clientAnimeCache.get(cacheKey);
+  if (
+    cachedMemory &&
+    cachedMemory.expires > Date.now() &&
+    cachedMemory.data.items?.length > 0 &&
+    isCacheFromPrimarySources(cachedMemory.data.items)
+  ) {
+    return cachedMemory.data;
+  }
+
+  if (typeof window !== "undefined") {
+    try {
+      const stored = sessionStorage.getItem(versionedKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (
+          parsed &&
+          parsed.expires > Date.now() &&
+          parsed.data?.items?.length > 0 &&
+          isCacheFromPrimarySources(parsed.data.items)
+        ) {
+          clientAnimeCache.set(cacheKey, parsed);
+          return parsed.data;
+        }
+      }
+    } catch {}
+  }
+
+  return null;
 }
 
 export async function fetchClientAnime(
@@ -211,123 +272,131 @@ export async function fetchClientAnime(
     } catch {}
   }
 
-  // 3) Direct browser query first (AniList client-side from user's residential IP)
-  if (typeof window !== "undefined") {
-    try {
-      let items: AnimeItem[] = [];
-      let hasNextPage = true;
-
-      if (hasAdvancedFilters || category === "top_rated" || category === "newest" || category === "upcoming") {
-        let sortArr: string[] = ["POPULARITY_DESC"];
-        let resolvedStatus = fStatus;
-
-        if (q) {
-          sortArr = ["SEARCH_MATCH", "POPULARITY_DESC"];
-        } else if (fSort === "TRENDING_DESC" || category === "trending") {
-          sortArr = ["TRENDING_DESC", "POPULARITY_DESC"];
-        } else if (fSort === "SCORE_DESC" || category === "top_rated") {
-          sortArr = ["SCORE_DESC", "POPULARITY_DESC"];
-        } else if (fSort === "START_DATE_DESC" || category === "newest") {
-          sortArr = ["START_DATE_DESC", "POPULARITY_DESC"];
-        } else if (fSort === "FAVOURITES_DESC") {
-          sortArr = ["FAVOURITES_DESC", "POPULARITY_DESC"];
-        }
-
-        if (category === "airing" && !resolvedStatus) {
-          resolvedStatus = "RELEASING";
-        } else if (category === "upcoming" && !resolvedStatus) {
-          resolvedStatus = "NOT_YET_RELEASED";
-        }
-
-        // AniList GraphQL treats explicit `null` enum/int variables as matching NULL values (returning 0 results).
-        // Only include variables that are actually set!
-        const vars: Record<string, any> = {
-          page,
-          sort: sortArr,
-        };
-        if (genre) vars.genre = genre;
-        if (q) vars.q = q;
-        if (fFormat) vars.format = fFormat;
-        if (resolvedStatus) vars.status = resolvedStatus;
-        if (fSeason) vars.season = fSeason;
-
-        if (fYear && Number.isFinite(fYear)) {
-          // FuzzyDateInt range covers TV, Movies, OVAs, ONAs, and Specials from that year
-          vars.startDateGreater = fYear * 10000;
-          vars.startDateLesser = fYear * 10000 + 9999;
-        } else if ((fSort === "START_DATE_DESC" || category === "newest") && resolvedStatus !== "NOT_YET_RELEASED") {
-          // Cap "Newest" to already-released anime instead of future unannounced years
-          const now = new Date();
-          vars.startDateLesser =
-            now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
-        }
-
-        const data = await clientAnilistQuery(BROWSE_QUERY, vars);
-        items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
-        hasNextPage = Boolean(data?.data?.Page?.pageInfo?.hasNextPage ?? items.length >= 20);
-      } else if (category === "search" || q) {
-        const vars: Record<string, any> = { page, q };
-        if (genre) vars.genre = genre;
-        const data = await clientAnilistQuery(SEARCH_QUERY, vars);
-        items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
-        hasNextPage = items.length >= 20;
-      } else if (category === "airing") {
-        const { season, year } = getCurrentSeason();
-        const vars: Record<string, any> = { page, season, year };
-        if (genre) vars.genre = genre;
-        const data = await clientAnilistQuery(AIRING_QUERY, vars);
-        items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
-        hasNextPage = items.length >= 20;
-      } else if (category === "trending") {
-        const vars: Record<string, any> = { page };
-        if (genre) vars.genre = genre;
-        const data = await clientAnilistQuery(TRENDING_QUERY, vars);
-        items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
-        hasNextPage = items.length >= 20;
-      } else {
-        const vars: Record<string, any> = { page };
-        if (genre) vars.genre = genre;
-        const data = await clientAnilistQuery(LIST_QUERY, vars);
-        items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
-        hasNextPage = items.length >= 20;
-      }
-
-      items = filterUnreleased(deduplicateAnime(items));
-      if (items.length > 0 || hasAdvancedFilters) {
-        const result = { items, hasMore: hasNextPage && items.length > 0 };
-        if (items.length > 0) {
-          clientAnimeCache.set(cacheKey, { data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL });
-          try {
-            sessionStorage.setItem(versionedKey, JSON.stringify({ data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL }));
-          } catch {}
-        }
-        return result;
-      }
-    } catch (e) {
-      console.warn("Direct browser AniList query failed, trying server proxy:", e);
-    }
+  // 2.5) Deduplicate concurrent in-flight requests (e.g. hover/background prefetch + page mount)
+  const existingInFlight = inFlightAnimeRequests.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  // 4) Server API proxy fetch (when SSR or direct AniList failed)
-  try {
-    const serverUrl = `/api/anime?category=${encodeURIComponent(category)}&page=${page}&genre=${encodeURIComponent(genre)}&q=${encodeURIComponent(q)}`;
-    const serverRes = await fetch(serverUrl, { signal: AbortSignal.timeout(6000) });
-    if (serverRes.ok) {
-      const serverData = await serverRes.json();
-      if (serverData.success && Array.isArray(serverData.data?.items) && serverData.data.items.length > 0 && isCacheFromPrimarySources(serverData.data.items)) {
-        const result = { items: serverData.data.items, hasMore: serverData.data.items.length > 0 };
-        clientAnimeCache.set(cacheKey, { data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL });
-        if (typeof window !== "undefined") {
-          try {
-            sessionStorage.setItem(versionedKey, JSON.stringify({ data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL }));
-          } catch {}
+  const requestPromise = (async (): Promise<{ items: AnimeItem[]; hasMore: boolean }> => {
+    // 3) Direct browser query first (AniList client-side from user's residential IP)
+    if (typeof window !== "undefined") {
+      try {
+        let items: AnimeItem[] = [];
+        let hasNextPage = true;
+
+        if (hasAdvancedFilters || category === "top_rated" || category === "newest" || category === "upcoming") {
+          let sortArr: string[] = ["POPULARITY_DESC"];
+          let resolvedStatus = fStatus;
+
+          if (q) {
+            sortArr = ["SEARCH_MATCH", "POPULARITY_DESC"];
+          } else if (fSort === "TRENDING_DESC" || category === "trending") {
+            sortArr = ["TRENDING_DESC", "POPULARITY_DESC"];
+          } else if (fSort === "SCORE_DESC" || category === "top_rated") {
+            sortArr = ["SCORE_DESC", "POPULARITY_DESC"];
+          } else if (fSort === "START_DATE_DESC" || category === "newest") {
+            sortArr = ["START_DATE_DESC", "POPULARITY_DESC"];
+          } else if (fSort === "FAVOURITES_DESC") {
+            sortArr = ["FAVOURITES_DESC", "POPULARITY_DESC"];
+          }
+
+          if (category === "airing" && !resolvedStatus) {
+            resolvedStatus = "RELEASING";
+          } else if (category === "upcoming" && !resolvedStatus) {
+            resolvedStatus = "NOT_YET_RELEASED";
+          }
+
+          // AniList GraphQL treats explicit `null` enum/int variables as matching NULL values (returning 0 results).
+          // Only include variables that are actually set!
+          const vars: Record<string, any> = {
+            page,
+            sort: sortArr,
+          };
+          if (genre) vars.genre = genre;
+          if (q) vars.q = q;
+          if (fFormat) vars.format = fFormat;
+          if (resolvedStatus) vars.status = resolvedStatus;
+          if (fSeason) vars.season = fSeason;
+
+          if (fYear && Number.isFinite(fYear)) {
+            // FuzzyDateInt range covers TV, Movies, OVAs, ONAs, and Specials from that year
+            vars.startDateGreater = fYear * 10000;
+            vars.startDateLesser = fYear * 10000 + 9999;
+          } else if ((fSort === "START_DATE_DESC" || category === "newest") && resolvedStatus !== "NOT_YET_RELEASED") {
+            // Cap "Newest" to already-released anime instead of future unannounced years
+            const now = new Date();
+            vars.startDateLesser =
+              now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+          }
+
+          const data = await clientAnilistQuery(BROWSE_QUERY, vars);
+          items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
+          hasNextPage = Boolean(data?.data?.Page?.pageInfo?.hasNextPage ?? items.length >= 20);
+        } else if (category === "search" || q) {
+          const vars: Record<string, any> = { page, q };
+          if (genre) vars.genre = genre;
+          const data = await clientAnilistQuery(SEARCH_QUERY, vars);
+          items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
+          hasNextPage = items.length >= 20;
+        } else if (category === "airing") {
+          const { season, year } = getCurrentSeason();
+          const vars: Record<string, any> = { page, season, year };
+          if (genre) vars.genre = genre;
+          const data = await clientAnilistQuery(AIRING_QUERY, vars);
+          items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
+          hasNextPage = items.length >= 20;
+        } else if (category === "trending") {
+          const vars: Record<string, any> = { page };
+          if (genre) vars.genre = genre;
+          const data = await clientAnilistQuery(TRENDING_QUERY, vars);
+          items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
+          hasNextPage = items.length >= 20;
+        } else {
+          const vars: Record<string, any> = { page };
+          if (genre) vars.genre = genre;
+          const data = await clientAnilistQuery(LIST_QUERY, vars);
+          items = (data?.data?.Page?.media || []).map(transformAniList).filter(Boolean) as AnimeItem[];
+          hasNextPage = items.length >= 20;
         }
-        return result;
+
+        items = filterUnreleased(deduplicateAnime(items));
+        if (items.length > 0 || hasAdvancedFilters) {
+          const result = { items, hasMore: hasNextPage && items.length > 0 };
+          if (items.length > 0) {
+            clientAnimeCache.set(cacheKey, { data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL });
+            try {
+              sessionStorage.setItem(versionedKey, JSON.stringify({ data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL }));
+            } catch {}
+          }
+          return result;
+        }
+      } catch (e) {
+        console.warn("Direct browser AniList query failed, trying server proxy:", e);
       }
     }
-  } catch { /* ignore server proxy error and try Kitsu */ }
 
-  // 5) Direct browser Kitsu query fallback (when AniList is down)
+    // 4) Server API proxy fetch (when SSR or direct AniList failed)
+    try {
+      const serverUrl = `/api/anime?category=${encodeURIComponent(category)}&page=${page}&genre=${encodeURIComponent(genre)}&q=${encodeURIComponent(q)}`;
+      const serverRes = await fetch(serverUrl, { signal: AbortSignal.timeout(6000) });
+      if (serverRes.ok) {
+        const serverData = await serverRes.json();
+        if (serverData.success && Array.isArray(serverData.data?.items) && serverData.data.items.length > 0 && isCacheFromPrimarySources(serverData.data.items)) {
+          const result = { items: serverData.data.items, hasMore: serverData.data.items.length > 0 };
+          clientAnimeCache.set(cacheKey, { data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL });
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(versionedKey, JSON.stringify({ data: result, expires: Date.now() + CLIENT_ANIME_CACHE_TTL }));
+            } catch {}
+          }
+          return result;
+        }
+      }
+    } catch { /* ignore server proxy error and try Kitsu */ }
+
+    // 5) Direct browser Kitsu query fallback (dynamically loaded only when AniList & proxy both fail)
+    const { fetchKitsuClientAnime } = await import("@/lib/kitsu");
     const kitsuResult = await fetchKitsuClientAnime(category, page, genre, q);
     if (kitsuResult.items.length > 0) {
       clientAnimeCache.set(cacheKey, { data: kitsuResult, expires: Date.now() + CLIENT_ANIME_CACHE_TTL });
@@ -338,5 +407,15 @@ export async function fetchClientAnime(
       }
     }
     return kitsuResult;
-  }
+  })();
+
+  inFlightAnimeRequests.set(cacheKey, requestPromise);
+  requestPromise.finally(() => {
+    if (inFlightAnimeRequests.get(cacheKey) === requestPromise) {
+      inFlightAnimeRequests.delete(cacheKey);
+    }
+  }).catch(() => {});
+
+  return requestPromise;
+}
 

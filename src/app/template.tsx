@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
 
 /**
  * Theme-aware page transition wrapper.
@@ -28,24 +27,17 @@ export default function Template({ children }: { children: React.ReactNode }) {
   }, [pathname, searchParams]);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12, scale: 0.992 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{
-        opacity: { duration: 0.28, ease: [0.25, 0.1, 0.25, 1] },
-        y: { type: "spring", stiffness: 320, damping: 32, mass: 0.9 },
-        scale: { type: "spring", stiffness: 320, damping: 32, mass: 0.9 },
-      }}
-      onAnimationComplete={() => {
+    <div
+      onAnimationEnd={() => {
         /* The incoming page is now fully painted — lets the NavigationLoader
            end its screen exactly when the page is ready. */
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("sv:route-enter-complete"));
         }
       }}
-      className="flex-1 flex flex-col min-h-[100dvh]"
+      className="flex-1 flex flex-col min-h-[100dvh] animate-route-enter"
     >
       {children}
-    </motion.div>
+    </div>
   );
 }

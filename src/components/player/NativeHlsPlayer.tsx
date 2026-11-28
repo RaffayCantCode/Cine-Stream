@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, memo } from "react";
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import { Loader2, AlertCircle, Play } from "lucide-react";
 
 const warmedEmbedOrigins = new Set<string>();
@@ -263,7 +263,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     setIsLoading(false);
   }, [directSrc]);
 
-  // ── Step 2: Initialize HLS.js or Native Playback ──
+  // ── Step 2: Initialize HLS.js (lazily loaded) or Native Playback ──
   useEffect(() => {
     const video = videoRef.current;
     if (useIframeFallback || !streamUrl) {
@@ -275,6 +275,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     }
     if (!video) return;
 
+    let cancelled = false;
     setIsLoading(true);
     setError(null);
 
@@ -283,94 +284,111 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       hlsRef.current = null;
     }
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        backBufferLength: 90,
-        maxBufferLength: 60,
-        maxMaxBufferLength: 120,
-      });
+    const setupHls = async () => {
+      try {
+        const { default: HlsLib } = await import("hls.js");
+        if (cancelled) return;
 
-      hlsRef.current = hls;
-      hls.loadSource(streamUrl);
-      hls.attachMedia(video);
+        if (HlsLib.isSupported()) {
+          const hls = new HlsLib({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 90,
+            maxBufferLength: 60,
+            maxMaxBufferLength: 120,
+          });
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-        setIsLoading(false);
+          hlsRef.current = hls;
+          hls.loadSource(streamUrl);
+          hls.attachMedia(video);
 
-        // Quality levels
-        const mappedQualities: QualityLevel[] = data.levels.map((lvl, index) => ({
-          id: index,
-          height: lvl.height,
-          label: lvl.height ? `${lvl.height}p` : `Level ${index + 1}`,
-          bitrate: lvl.bitrate,
-        }));
-        setQualities(mappedQualities);
-        if (onQualitiesLoaded) onQualitiesLoaded(mappedQualities);
+          hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
+            if (cancelled) return;
+            setIsLoading(false);
 
-        // Audio tracks
-        if (hls.audioTracks && hls.audioTracks.length > 0) {
-          const mappedAudio: AudioTrack[] = hls.audioTracks.map((t, index) => ({
-            id: index,
-            label: t.name || t.lang || `Audio ${index + 1}`,
-            lang: t.lang || "und",
-          }));
-          setAudioTracks(mappedAudio);
-          if (onAudioTracksLoaded) onAudioTracksLoaded(mappedAudio);
+            // Quality levels
+            const mappedQualities: QualityLevel[] = data.levels.map((lvl, index) => ({
+              id: index,
+              height: lvl.height,
+              label: lvl.height ? `${lvl.height}p` : `Level ${index + 1}`,
+              bitrate: lvl.bitrate,
+            }));
+            setQualities(mappedQualities);
+            if (onQualitiesLoaded) onQualitiesLoaded(mappedQualities);
+
+            // Audio tracks
+            if (hls.audioTracks && hls.audioTracks.length > 0) {
+              const mappedAudio: AudioTrack[] = hls.audioTracks.map((t, index) => ({
+                id: index,
+                label: t.name || t.lang || `Audio ${index + 1}`,
+                lang: t.lang || "und",
+              }));
+              setAudioTracks(mappedAudio);
+              if (onAudioTracksLoaded) onAudioTracksLoaded(mappedAudio);
+            }
+
+            // Subtitle tracks in manifest
+            if (hls.subtitleTracks && hls.subtitleTracks.length > 0) {
+              const mappedSubs: SubtitleTrack[] = hls.subtitleTracks.map((s, index) => ({
+                id: index,
+                label: s.name || s.lang || `Subtitle ${index + 1}`,
+                lang: s.lang || "und",
+              }));
+              setSubtitles((prev) => (prev.length > 0 ? prev : mappedSubs));
+              if (onSubtitlesLoaded) onSubtitlesLoaded(mappedSubs);
+            }
+
+            if (startProgress > 0) {
+              video.currentTime = startProgress;
+            }
+
+            if (autoPlay) {
+              video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+            }
+          });
+
+          hls.on(HlsLib.Events.ERROR, (_, data) => {
+            if (data.fatal) {
+              switch (data.type) {
+                case HlsLib.ErrorTypes.NETWORK_ERROR:
+                  hls.startLoad();
+                  break;
+                case HlsLib.ErrorTypes.MEDIA_ERROR:
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  hls.destroy();
+                  // Graceful fallback to sandbox iframe
+                  setUseIframeFallback(true);
+                  setIsLoading(false);
+                  break;
+              }
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = streamUrl;
+          video.addEventListener("loadedmetadata", () => {
+            if (cancelled) return;
+            setIsLoading(false);
+            if (startProgress > 0) video.currentTime = startProgress;
+            if (autoPlay) video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+          });
+        } else {
+          setUseIframeFallback(true);
+          setIsLoading(false);
         }
-
-        // Subtitle tracks in manifest
-        if (hls.subtitleTracks && hls.subtitleTracks.length > 0) {
-          const mappedSubs: SubtitleTrack[] = hls.subtitleTracks.map((s, index) => ({
-            id: index,
-            label: s.name || s.lang || `Subtitle ${index + 1}`,
-            lang: s.lang || "und",
-          }));
-          setSubtitles((prev) => (prev.length > 0 ? prev : mappedSubs));
-          if (onSubtitlesLoaded) onSubtitlesLoaded(mappedSubs);
+      } catch {
+        if (!cancelled) {
+          setUseIframeFallback(true);
+          setIsLoading(false);
         }
+      }
+    };
 
-        if (startProgress > 0) {
-          video.currentTime = startProgress;
-        }
-
-        if (autoPlay) {
-          video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-        }
-      });
-
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              hls.destroy();
-              // Graceful fallback to sandbox iframe
-              setUseIframeFallback(true);
-              setIsLoading(false);
-              break;
-          }
-        }
-      });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = streamUrl;
-      video.addEventListener("loadedmetadata", () => {
-        setIsLoading(false);
-        if (startProgress > 0) video.currentTime = startProgress;
-        if (autoPlay) video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-      });
-    } else {
-      setUseIframeFallback(true);
-      setIsLoading(false);
-    }
+    void setupHls();
 
     return () => {
+      cancelled = true;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;

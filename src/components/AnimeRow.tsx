@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimeCard, AnimeItem } from "./AnimeCard";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -104,13 +105,13 @@ export const AnimeRow = memo(function AnimeRow({ title, items, isLoading, seeAll
             </button>
           </div>
           {seeAllHref && (
-            <a
+            <Link
               href={seeAllHref}
               className="flex items-center gap-1 text-xs font-semibold text-white/50 hover:text-[#7288AE] transition-colors group px-3 py-2 rounded-lg hover:bg-white/[0.05]"
             >
               See all
               <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-            </a>
+            </Link>
           )}
         </div>
       </div>
@@ -124,7 +125,7 @@ export const AnimeRow = memo(function AnimeRow({ title, items, isLoading, seeAll
                 ))
               : (isTop10 ? items?.slice(0, 10) : items)?.map((item, i) => (
                   <div key={item.id} className={isTop10 ? "shrink-0" : "w-[140px] sm:w-[168px] md:w-[195px] lg:w-[215px] shrink-0"}>
-                    <AnimeCard item={item} index={i} rank={isTop10 ? i + 1 : undefined} />
+                    <AnimeCard item={item} index={i} rank={isTop10 ? i + 1 : undefined} priority={isTop10 && i < 4} />
                   </div>
                 ))}
           </div>

@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -683,7 +681,7 @@
     scroll-behavior: auto;
     -webkit-overflow-scrolling: touch;
     scroll-padding-top: 32px;
-    font-family: 'Plus Jakarta Sans', 'Outfit', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-plus-jakarta), var(--font-outfit), system-ui, -apple-system, sans-serif;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -695,7 +693,7 @@
     letter-spacing: -0.01em;
   }
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: var(--font-outfit), var(--font-plus-jakarta), system-ui, sans-serif;
     letter-spacing: -0.025em;
   }
   ::selection {
@@ -884,6 +882,65 @@ main.reader-stage {
 
 .animate-fade-in-up {
   animation: fade-in-up 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes route-enter {
+  from { opacity: 0.01; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.animate-route-enter {
+  animation: route-enter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes page-veil {
+  0% { opacity: 0; }
+  18% { opacity: 0.22; }
+  100% { opacity: 0; }
+}
+
+.animate-page-veil {
+  animation: page-veil 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes nav-progress {
+  0% { transform: scaleX(0.06); }
+  40% { transform: scaleX(0.52); }
+  75% { transform: scaleX(0.8); }
+  100% { transform: scaleX(0.92); }
+}
+
+.animate-nav-progress {
+  animation: nav-progress 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes loader-logo-in {
+  0% { opacity: 0; transform: scale(0.8); }
+  60% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes loader-ring-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes capsule-in-right {
+  from { opacity: 0; transform: translate3d(20px, 0, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes capsule-in-down {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.animate-capsule-in-right {
+  animation: capsule-in-right 0.22s ease-out both;
+}
+
+.animate-capsule-in-down {
+  animation: capsule-in-down 0.2s ease-out both;
 }
 
 /* Mobile Spacing & Layout Spacing Rules */

@@ -8,7 +8,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { AnimeCard, AnimeItem } from "@/components/AnimeCard";
 import { BrowseFilterBar, ScrollToTopButton, type FilterDropdownConfig } from "@/components/BrowseFilterBar";
 import { shuffleArray } from "@/lib/utils";
-import { fetchClientAnime } from "@/lib/anilist-client";
+import { fetchClientAnime, peekClientAnime } from "@/lib/anilist-client";
+import { getAnimeBrowseStartPage } from "@/lib/browse-prefetch";
 import { usePageContentReady } from "@/lib/pageLoad";
 
 const ContinueWatching = dynamic(
@@ -71,21 +72,14 @@ const ANIME_YEAR_OPTIONS = [
   }),
 ];
 
-function getInitialAnimePage(): number {
-  if (typeof window === "undefined") return 1;
-  try {
-    let s = sessionStorage.getItem("sv_anime_browse_page");
-    if (!s) {
-      s = String(Math.floor(Math.random() * 40) + 1);
-      sessionStorage.setItem("sv_anime_browse_page", s);
-    }
-    return parseInt(s, 10) || 1;
-  } catch {
-    return 1;
-  }
-}
-
 export default function AnimeBrowsePage() {
+  const initialStartPageRef = useRef<number>(getAnimeBrowseStartPage());
+  const initialCachedBatch = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const cached = peekClientAnime("popular", initialStartPageRef.current, "", "");
+    return cached?.items?.length ? cached : null;
+  }, []);
+
   const [browseType, setBrowseType] = useState<AnimeBrowseType>("popular");
   const [selectedGenre, setSelectedGenre] = useState<string>("");
   const [selectedYear, setSelectedYear] = useState<string>("");
@@ -94,18 +88,23 @@ export default function AnimeBrowsePage() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
-  const [items, setItems] = useState<AnimeItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [items, setItems] = useState<AnimeItem[]>(() => initialCachedBatch?.items || []);
+  const [isLoading, setIsLoading] = useState(() => !initialCachedBatch);
   const [isShuffling, setIsShuffling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(true);
+  const [hasMore, setHasMore] = useState(() =>
+    initialCachedBatch ? initialCachedBatch.hasMore !== false : true
+  );
   const [loadTrigger, setLoadTrigger] = useState(0);
-  const [initialContentReady, setInitialContentReady] = useState(false);
-  usePageContentReady(initialContentReady);
+  // Paint the full browse shell (header, filters, skeleton grid) immediately —
+  // never trap the user behind NavigationLoader waiting on external AniList latency.
+  usePageContentReady(true);
 
-  const initialStartPageRef = useRef<number | null>(null);
-  const nextPageRef = useRef<number>(1);
-  const isInitialDefaultRef = useRef<boolean>(true);
+  const nextPageRef = useRef<number>(
+    initialCachedBatch ? initialStartPageRef.current + 1 : initialStartPageRef.current
+  );
+  const isInitialDefaultRef = useRef<boolean>(!initialCachedBatch);
+  const skipInitialFetchRef = useRef<boolean>(Boolean(initialCachedBatch));
   const requestIdRef = useRef<number>(0);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -215,7 +214,6 @@ export default function AnimeBrowsePage() {
           setIsLoading(false);
           setIsShuffling(false);
           isInitialDefaultRef.current = false;
-          setInitialContentReady(true);
         }
       }
     },
@@ -224,8 +222,9 @@ export default function AnimeBrowsePage() {
 
   // Reset and fetch whenever any filter/type/search changes
   useEffect(() => {
-    if (initialStartPageRef.current === null) {
-      initialStartPageRef.current = getInitialAnimePage();
+    if (skipInitialFetchRef.current && !hasActiveFilters && !debouncedQuery.trim()) {
+      skipInitialFetchRef.current = false;
+      return;
     }
     const startP =
       isInitialDefaultRef.current && !hasActiveFilters && !debouncedQuery.trim()
@@ -447,7 +446,7 @@ export default function AnimeBrowsePage() {
             ))}
             {items.map((item, i) => (
               <div key={`${item.id}-${i}`} className="w-full">
-                <AnimeCard item={item} index={i} />
+                <AnimeCard item={item} index={i} priority={i < 10} />
               </div>
             ))}
           </div>

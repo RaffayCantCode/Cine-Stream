@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useState, useRef, useMemo } from "react";
 import { cn } from "@/lib/utils";
-import { motion, AnimatePresence } from "framer-motion";
 import { useSession, signIn, signOut } from "next-auth/react";
 import { useWatchlist } from "@/context/WatchlistContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -209,19 +208,14 @@ export const Sidebar = memo(function Sidebar() {
       >
         {/* 1. TOP CAPSULE: Explore / Main Navigation */}
         <div className="flex items-center justify-end">
-          <AnimatePresence>
-            {menuOpen && (
-              <motion.nav
-                initial={{ opacity: 0, x: 25, scale: 0.95 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: 25, scale: 0.95 }}
-                transition={{ duration: 0.22, ease: "easeOut" }}
-                style={themeNavStyles.capsuleStyle}
-                className={cn(
-                  "flex items-center gap-1.5 p-1.5 mr-2 rounded-full backdrop-blur-2xl border",
-                  themeNavStyles.capsuleBg
-                )}
-              >
+          {menuOpen && (
+            <nav
+              style={themeNavStyles.capsuleStyle}
+              className={cn(
+                "flex items-center gap-1.5 p-1.5 mr-2 rounded-full backdrop-blur-2xl border animate-capsule-in-right",
+                themeNavStyles.capsuleBg
+              )}
+            >
                 {navLinks.map(({ href, label, icon: Icon }) => {
                   const isActive = pathname === href || (href !== "/" && pathname.startsWith(href));
                   return (
@@ -260,9 +254,8 @@ export const Sidebar = memo(function Sidebar() {
                 >
                   <Search className="w-3.5 h-3.5" />
                 </Link>
-              </motion.nav>
-            )}
-          </AnimatePresence>
+            </nav>
+          )}
 
           {/* Menu Trigger Button */}
           <button
@@ -274,6 +267,7 @@ export const Sidebar = memo(function Sidebar() {
               // start warming them as soon as it opens (no-op if prefetched).
               router.prefetch("/browse/movies");
               router.prefetch("/browse/tv");
+              router.prefetch("/anime");
             }}
             style={menuOpen ? themeNavStyles.triggerActiveStyle : themeNavStyles.triggerIdleStyle}
             className={cn(
@@ -289,19 +283,14 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* 2. BOTTOM CAPSULE: Account & Preferences (Directly Below Menu Button) */}
         <div className="flex items-center justify-end">
-          <AnimatePresence>
-            {accountOpen && (
-              <motion.div
-                initial={{ opacity: 0, x: 25, scale: 0.95 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: 25, scale: 0.95 }}
-                transition={{ duration: 0.22, ease: "easeOut" }}
-                style={themeNavStyles.capsuleStyle}
-                className={cn(
-                  "flex items-center gap-1.5 p-1.5 mr-2 rounded-full backdrop-blur-2xl border",
-                  themeNavStyles.capsuleBg
-                )}
-              >
+          {accountOpen && (
+            <div
+              style={themeNavStyles.capsuleStyle}
+              className={cn(
+                "flex items-center gap-1.5 p-1.5 mr-2 rounded-full backdrop-blur-2xl border animate-capsule-in-right",
+                themeNavStyles.capsuleBg
+              )}
+            >
                 {/* Wishlist Link */}
                 <Link
                   href="/watchlist"
@@ -374,9 +363,8 @@ export const Sidebar = memo(function Sidebar() {
                     <span>Log In</span>
                   </button>
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          )}
 
           {/* Account Trigger Button */}
           <button
@@ -483,18 +471,14 @@ export const Sidebar = memo(function Sidebar() {
       </header>
 
       {/* ── Mobile Account Dropdown Sheet ── */}
-      <AnimatePresence>
-        {accountOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            style={themeNavStyles.capsuleStyle}
-            className={cn(
-              "md:hidden fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-[65] w-56 rounded-2xl backdrop-blur-2xl border p-3 shadow-2xl space-y-1.5",
-              themeNavStyles.capsuleBg
-            )}
-          >
+      {accountOpen && (
+        <div
+          style={themeNavStyles.capsuleStyle}
+          className={cn(
+            "md:hidden fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-[65] w-56 rounded-2xl backdrop-blur-2xl border p-3 shadow-2xl space-y-1.5 animate-capsule-in-down",
+            themeNavStyles.capsuleBg
+          )}
+        >
             {isAuthenticated && user && (
               <div className="px-2.5 py-1.5 mb-1.5 border-b border-white/10">
                 <p className="text-xs font-bold text-white truncate">{user.name || "User"}</p>
@@ -551,9 +535,8 @@ export const Sidebar = memo(function Sidebar() {
                 </button>
               )}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {/* ── Mobile Floating Bottom Dock (Cinejoy Subscription-Grade Pill) ── */}
       <nav className="md:hidden fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] inset-x-3 sm:inset-x-6 h-15 rounded-3xl bg-[#090b12]/90 backdrop-blur-2xl border border-white/15 z-40 flex items-center justify-around p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.92)]">

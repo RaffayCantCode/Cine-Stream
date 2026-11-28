@@ -7,8 +7,8 @@ import { Sidebar } from "@/components/Sidebar";
 import { MediaCard } from "@/components/MediaCard";
 import { BrowseFilterBar, ScrollToTopButton, type FilterDropdownConfig } from "@/components/BrowseFilterBar";
 import { Loader2 } from "lucide-react";
-import { fetchJson, shuffleArray, filterReleasedSafeContent, filterExcludeAnime, filterExcludeNews } from "@/lib/utils";
-import { getBrowseStartPage } from "@/lib/browse-prefetch";
+import { fetchJson, peekCachedJson, shuffleArray, filterReleasedSafeContent, filterExcludeAnime, filterExcludeNews } from "@/lib/utils";
+import { getBrowseStartPage, getBrowsePageUrl } from "@/lib/browse-prefetch";
 
 const ContinueWatching = dynamic(
   () => import("@/components/ContinueWatching").then((m) => m.ContinueWatching),
@@ -120,7 +120,25 @@ function buildTvDiscoverParams(
 }
 
 export default function BrowseTvPage() {
-  const [genres, setGenres] = useState<Genre[]>([]);
+  const initialStartPageRef = useRef<number>(getBrowseStartPage("tv"));
+  const initialCachedBatch = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const cached = peekCachedJson<{ results: TvShow[]; total_pages?: number }>(
+      getBrowsePageUrl("tv", initialStartPageRef.current)
+    );
+    if (!cached?.results?.length) return null;
+    const raw = cached.results.filter((s) => Boolean(s.poster_path));
+    const cleaned = filterExcludeNews(filterExcludeAnime(filterReleasedSafeContent(raw, false)));
+    return cleaned.length > 0
+      ? { items: cleaned, totalPages: cached.total_pages ?? 1 }
+      : null;
+  }, []);
+
+  const [genres, setGenres] = useState<Genre[]>(() => {
+    if (typeof window === "undefined") return [];
+    const cached = peekCachedJson<{ genres: Genre[] }>("/api/tmdb/genres/tv");
+    return (cached?.genres || []).filter((g) => g.id !== 10763);
+  });
   const [selectedGenre, setSelectedGenre] = useState<string>("");
   const [selectedYear, setSelectedYear] = useState<string>("");
   const [browseType, setBrowseType] = useState<TvBrowseType>("popular");
@@ -129,16 +147,20 @@ export default function BrowseTvPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
-  const [shows, setShows] = useState<TvShow[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [shows, setShows] = useState<TvShow[]>(() => initialCachedBatch?.items || []);
+  const [isLoading, setIsLoading] = useState(() => !initialCachedBatch);
   const [isShuffling, setIsShuffling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(true);
+  const [hasMore, setHasMore] = useState(() =>
+    initialCachedBatch ? initialStartPageRef.current < initialCachedBatch.totalPages : true
+  );
   const [loadTrigger, setLoadTrigger] = useState(0);
 
-  const initialStartPageRef = useRef<number>(getBrowseStartPage("tv"));
-  const nextPageRef = useRef<number>(initialStartPageRef.current);
-  const isInitialDefaultRef = useRef<boolean>(true);
+  const nextPageRef = useRef<number>(
+    initialCachedBatch ? initialStartPageRef.current + 1 : initialStartPageRef.current
+  );
+  const isInitialDefaultRef = useRef<boolean>(!initialCachedBatch);
+  const skipInitialFetchRef = useRef<boolean>(Boolean(initialCachedBatch));
   const requestIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -266,6 +288,10 @@ export default function BrowseTvPage() {
 
   // Reset and fetch whenever any filter/sort/search changes
   useEffect(() => {
+    if (skipInitialFetchRef.current && !hasActiveFilters && !debouncedSearch.trim()) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     const startP =
       isInitialDefaultRef.current && !hasActiveFilters && !debouncedSearch.trim()
         ? initialStartPageRef.current

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { MediaCard } from "./MediaCard";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -124,13 +125,13 @@ export const MediaRow = memo(function MediaRow({ title, items, isLoading, seeAll
             </button>
           </div>
           {seeAllHref && (
-            <a
+            <Link
               href={seeAllHref}
               className="flex items-center gap-1 text-xs font-semibold text-white/50 hover:text-[#D3D1CE] transition-colors group px-3 py-2 rounded-lg hover:bg-white/[0.05]"
             >
               See all
               <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-            </a>
+            </Link>
           )}
         </div>
       </div>

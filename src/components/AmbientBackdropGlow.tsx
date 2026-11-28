@@ -20,18 +20,22 @@ export function AmbientBackdropGlow({
     if (themeContext?.theme) activeTheme = themeContext.theme;
   } catch {}
 
+  const lowResBackdropUrl = backdropUrl
+    ? backdropUrl.replace(/\/t\/p\/(original|w1280|w780|w500)\//, "/t/p/w300/")
+    : null;
+
   const [ambientBackdrop, setAmbientBackdrop] = useState<{
     current: string | null;
     previous: string | null;
   }>({
-    current: backdropUrl || null,
+    current: lowResBackdropUrl,
     previous: null,
   });
 
   useEffect(() => {
-    if (backdropUrl && backdropUrl !== ambientBackdrop.current) {
+    if (lowResBackdropUrl && lowResBackdropUrl !== ambientBackdrop.current) {
       setAmbientBackdrop((prev) => ({
-        current: backdropUrl,
+        current: lowResBackdropUrl,
         previous: prev.current,
       }));
       const t = setTimeout(() => {
@@ -39,7 +43,7 @@ export function AmbientBackdropGlow({
       }, 1100);
       return () => clearTimeout(t);
     }
-  }, [backdropUrl, ambientBackdrop.current]);
+  }, [lowResBackdropUrl, ambientBackdrop.current]);
 
   // Dynamic ambient backdrop is ONLY active for the "global" theme!
   if (activeTheme !== "global") {
@@ -56,7 +60,6 @@ export function AmbientBackdropGlow({
       aria-hidden="true"
       style={{
         transform: "translate3d(0, 0, 0)",
-        willChange: "transform",
         contain: "strict",
         backfaceVisibility: "hidden",
       }}
@@ -65,8 +68,9 @@ export function AmbientBackdropGlow({
         <img
           src={ambientBackdrop.previous}
           alt=""
-          className="absolute inset-0 w-full h-full object-cover blur-[90px] opacity-0 scale-140 saturate-[2.2] brightness-[1.02] transition-opacity duration-1000 ease-in-out pointer-events-none"
-          style={{ transform: "translate3d(0, 0, 0)", backfaceVisibility: "hidden" }}
+          decoding="async"
+          className="absolute top-0 left-0 w-[25%] h-[25%] origin-top-left object-cover blur-[16px] opacity-0 scale-[4.5] saturate-[2.0] brightness-[1.02] transition-opacity duration-1000 ease-in-out pointer-events-none"
+          style={{ backfaceVisibility: "hidden" }}
           aria-hidden
         />
       )}
@@ -75,8 +79,9 @@ export function AmbientBackdropGlow({
           key={ambientBackdrop.current}
           src={ambientBackdrop.current}
           alt=""
-          style={{ opacity, transform: "translate3d(0, 0, 0)", backfaceVisibility: "hidden" }}
-          className="absolute inset-0 w-full h-full object-cover blur-[90px] scale-140 saturate-[2.2] brightness-[1.02] transition-opacity duration-1000 ease-in-out pointer-events-none animate-in fade-in duration-1000"
+          decoding="async"
+          style={{ opacity, backfaceVisibility: "hidden" }}
+          className="absolute top-0 left-0 w-[25%] h-[25%] origin-top-left object-cover blur-[16px] scale-[4.5] saturate-[2.0] brightness-[1.02] transition-opacity duration-1000 ease-in-out pointer-events-none animate-in fade-in duration-1000"
           aria-hidden
         />
       )}

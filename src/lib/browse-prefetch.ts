@@ -32,19 +32,46 @@ export function getBrowseStartPage(kind: BrowseKind): number {
   }
 }
 
-/** URL used for the default first request of each browse page. */
+/**
+ * URL used for the default first request of each browse page.
+ * IMPORTANT: Parameter order (`page` then `sortBy`) MUST match
+ * `buildMovieDiscoverParams` / `buildTvDiscoverParams` so `fetchJson`'s
+ * URL-based cache key hits 100% of the time.
+ */
 export function getBrowsePageUrl(kind: BrowseKind, page: number): string {
   const endpoint =
     kind === "movies"
       ? "/api/tmdb/discover/movies"
       : "/api/tmdb/discover/tv";
-  return `${endpoint}?sortBy=popularity.desc&page=${page}`;
+  return `${endpoint}?page=${page}&sortBy=popularity.desc`;
+}
+
+export function getAnimeBrowseStartPage(): number {
+  if (typeof window === "undefined") return 1;
+  try {
+    let s = window.sessionStorage.getItem("sv_anime_browse_page");
+    if (!s) {
+      s = String(Math.floor(Math.random() * 40) + 1);
+      window.sessionStorage.setItem("sv_anime_browse_page", s);
+    }
+    return parseInt(s, 10) || 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function prefetchAnimeBrowse(): void {
+  if (typeof window === "undefined") return;
+  const page = getAnimeBrowseStartPage();
+  void import("@/lib/anilist-client")
+    .then(({ fetchClientAnime }) => fetchClientAnime("popular", page, "", ""))
+    .catch(() => {});
 }
 
 /**
  * Warm the exact request the browse page is about to make. Called on
- * hover/focus/touch of the Movies and TV nav links so the response is usually
- * already cached by the time the route mounts.
+ * hover/focus/touch of the Movies, TV, and Anime nav links so the response
+ * is usually already cached by the time the route mounts.
  */
 export function prefetchBrowse(kind: BrowseKind): void {
   if (typeof window === "undefined") return;
@@ -63,6 +90,8 @@ export function prefetchBrowseRoute(href: string): void {
     prefetchBrowse("movies");
   } else if (href === "/browse/tv") {
     prefetchBrowse("tv");
+  } else if (href === "/anime") {
+    prefetchAnimeBrowse();
   }
 }
 
@@ -100,10 +129,14 @@ export function prefetchPrimaryBrowseRoutes(prefetch: RoutePrefetch): void {
   const run = () => {
     prefetch("/browse/movies");
     prefetch("/browse/tv");
+    prefetch("/anime");
+    prefetch("/manga");
+    prefetch("/search");
+    prefetch("/watchlist");
   };
 
-  // Give the current page's own chunks a moment to settle first.
-  window.setTimeout(run, 400);
+  // Start warming primary nav routes immediately once the first paint settles.
+  window.setTimeout(run, 250);
 }
 
 let primaryPrefetchScheduled = false;
@@ -135,8 +168,9 @@ export function prefetchPrimaryBrowse(pathname?: string | null): void {
   const run = () => {
     if (!pathname?.startsWith("/browse/movies")) prefetchBrowse("movies");
     if (!pathname?.startsWith("/browse/tv")) prefetchBrowse("tv");
+    if (pathname !== "/anime") prefetchAnimeBrowse();
   };
 
   // Let the current page's critical content and images start first.
-  window.setTimeout(run, 1200);
+  window.setTimeout(run, 650);
 }

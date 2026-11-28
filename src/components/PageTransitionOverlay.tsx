@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { motion } from "framer-motion";
 import { useTheme } from "@/context/ThemeContext";
 import { getTheme } from "@/lib/themes";
 
@@ -33,14 +32,11 @@ export function PageTransitionOverlay() {
   const accent = getTheme(theme).accent;
 
   return (
-    <motion.div
+    <div
       key={animKey}
       aria-hidden="true"
-      className="fixed inset-0 z-[45] pointer-events-none select-none"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: [0, 0.45, 0.4, 0] }}
-      transition={{ duration: 0.5, times: [0, 0.12, 0.4, 1], ease: "easeOut" }}
-      onAnimationComplete={() => setAnimKey(null)}
+      className="fixed inset-0 z-[45] pointer-events-none select-none animate-page-veil"
+      onAnimationEnd={() => setAnimKey(null)}
       style={{
         background: `radial-gradient(120% 90% at 50% 32%, ${accent}30 0%, ${accent}14 42%, transparent 70%), hsl(var(--background))`,
       }}

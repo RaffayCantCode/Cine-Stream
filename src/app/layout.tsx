@@ -1,13 +1,23 @@
 export const runtime = 'edge';
 import type { Metadata, Viewport } from "next";
-import { Outfit } from "next/font/google";
+import { Outfit, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { PageTransitionOverlay } from "@/components/PageTransitionOverlay";
 import { NavigationLoader } from "@/components/NavigationLoader";
 import { BackToTopButton } from "@/components/BackToTopButton";
 
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
+const outfit = Outfit({
+  subsets: ["latin"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-plus-jakarta",
+  display: "swap",
+});
 
 export const viewport: Viewport = {
   themeColor: "#020817",
@@ -72,21 +82,17 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <head>
-        {/* Preconnect to TMDB */}
-        <link rel="preconnect" href="https://api.themoviedb.org" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://api.themoviedb.org" />
+        {/* Preconnect to TMDB image CDN and AniList */}
         <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://image.tmdb.org" />
-        
-        {/* Anime image sources */}
-        <link rel="preconnect" href="https://api.anipub.xyz" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://api.anipub.xyz" />
+        <link rel="preconnect" href="https://s4.anilist.co" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://s4.anilist.co" />
+        <link rel="preconnect" href="https://graphql.anilist.co" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://graphql.anilist.co" />
 
-        {/* Pre-warm DNS/TLS for primary streaming embed hosts so cold browser sessions never fail on first open */}
+        {/* Pre-warm DNS for primary streaming embed hosts */}
         <link rel="dns-prefetch" href="https://embedmaster.link" />
-        <link rel="preconnect" href="https://embedmaster.link" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
-        <link rel="preconnect" href="https://megaplay.buzz" />
         <link rel="dns-prefetch" href="https://vidnest.fun" />
         <link rel="dns-prefetch" href="https://vidbolt.net" />
         <link rel="dns-prefetch" href="https://vidsrc.me" />
@@ -180,12 +186,15 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="CineStream" />
       </head>
-      <body className={`${outfit.variable} font-sans antialiased bg-background text-foreground`}>
-        {/* Global Background Glow */}
-        <div className="fixed inset-0 pointer-events-none overflow-hidden z-[-1]">
-          <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-primary/[0.03] blur-[120px]" />
-          <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-secondary/[0.03] blur-[120px]" />
-        </div>
+      <body className={`${outfit.variable} ${plusJakartaSans.variable} font-sans antialiased bg-background text-foreground`}>
+        {/* Global Background Glow (pure CSS radial-gradient — zero blur compositing cost) */}
+        <div
+          className="fixed inset-0 pointer-events-none overflow-hidden z-[-1]"
+          style={{
+            background:
+              "radial-gradient(ellipse 45% 45% at 15% 5%, hsl(var(--primary) / 0.045), transparent 70%), radial-gradient(ellipse 45% 45% at 85% 95%, hsl(var(--secondary) / 0.045), transparent 70%)",
+          }}
+        />
         <Providers>
           {children}
           <BackToTopButton />

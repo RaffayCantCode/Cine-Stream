@@ -81,6 +81,15 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     scrollRestoration: true,
+    optimizePackageImports: [
+      "lucide-react",
+      "framer-motion",
+      "date-fns",
+      "react-icons",
+      "recharts",
+      "clsx",
+      "tailwind-merge",
+    ],
   },
   productionBrowserSourceMaps: false,
   compiler: {

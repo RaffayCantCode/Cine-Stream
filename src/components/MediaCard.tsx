@@ -138,7 +138,7 @@ export const MediaCard = memo(function MediaCard({ item, index = 0, rank, priori
     warmTimerRef.current = setTimeout(() => {
       warmTimerRef.current = null;
       warmDestination();
-    }, 120);
+    }, 65);
   }, [warmDestination]);
   const cancelScheduledWarm = useCallback(() => {
     if (warmTimerRef.current) {
@@ -242,6 +242,12 @@ export const MediaCard = memo(function MediaCard({ item, index = 0, rank, priori
             <img
               ref={imgRef}
               src={imgSrc}
+              srcSet={
+                imgSrc.includes("image.tmdb.org/t/p/w500/")
+                  ? `${imgSrc.replace("/w500/", "/w342/")} 342w, ${imgSrc} 500w`
+                  : undefined
+              }
+              sizes="(max-width: 640px) 46vw, (max-width: 1024px) 26vw, 230px"
               alt={title}
               className={`w-full h-full object-cover transition-opacity duration-500 ease-out ${
                 isLoaded ? "opacity-100" : "opacity-0"
