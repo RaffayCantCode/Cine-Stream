@@ -3,6 +3,7 @@ import { getDefaultMovieOrder } from "./streaming-fetch";
 export const SOURCE_TAGS = [
   "best",
   "good",
+  "ok",
   "recommended",
   "stable",
   "not_working",
@@ -18,6 +19,7 @@ export function isSourceTag(value: unknown): value is SourceTag {
 export const SOURCE_TAG_LABELS: Record<SourceTag, string> = {
   best: "Best",
   good: "Good",
+  ok: "Ok",
   recommended: "Recommended",
   stable: "Stable",
   not_working: "Not Working",
@@ -27,6 +29,7 @@ export const SOURCE_TAG_LABELS: Record<SourceTag, string> = {
 export const TAG_STYLES: Record<SourceTag, string> = {
   best: "bg-emerald-400/15 text-emerald-300 border-emerald-300/25",
   good: "bg-sky-400/15 text-sky-300 border-sky-300/25",
+  ok: "bg-amber-400/15 text-amber-300 border-amber-300/25",
   recommended: "bg-violet-400/15 text-violet-300 border-violet-300/25",
   stable: "bg-violet-400/15 text-violet-300 border-violet-300/25",
   not_working: "bg-rose-400/15 text-rose-300 border-rose-300/25",
@@ -47,15 +50,15 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidnest", "animepahe",
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Follows position: 1=recommended, 2=best, 3=good, 4=good, 5=stable, 6=backup.
+// Movie/TV: 1=best (vidy), 2=best (embedmaster), 3=good (vidbolt), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
+    vidy: "best",
     embedmaster: "best",
     vidbolt: "good",
-    vidlink: "good",
     vidrift: "good",
-    vidsrc: "stable",
-    autoembed: "backup",
+    autoembed: "ok",
+    vidsrc: "backup",
   },
   anime: {
     animeplay: "recommended",
@@ -94,11 +97,13 @@ export function resolveSourceConfig(
   });
 
   if (category === "movie") {
-    const emIdx = entries.findIndex((e) => e.key === "embedmaster");
-    const vidboltIdx = entries.findIndex((e) => e.key === "vidbolt");
-    if (emIdx !== -1 && vidboltIdx !== -1 && entries[emIdx].position >= entries[vidboltIdx].position) {
-      entries[emIdx].position = 0;
-      entries[vidboltIdx].position = 1;
+    const hasExplicitVidy = byKey.has("vidy");
+    if (!hasExplicitVidy) {
+      // Legacy DB rows predating Vidy — enforce new default order & tags cleanly
+      entries.forEach((entry, idx) => {
+        entry.position = idx;
+        entry.tag = defaults[entry.key] ?? entry.tag;
+      });
     }
   }
 

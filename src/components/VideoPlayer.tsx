@@ -32,6 +32,7 @@ const SOURCE_STYLES: Record<string, { bg: string; badge: string }> = {
   vidbolt:     { bg: "bg-teal-600",  badge: "bg-teal-500/20 text-teal-300" },
   autoembed:   { bg: "bg-rose-600",  badge: "bg-rose-500/20 text-rose-300" },
   vidnest:     { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
+  vidy:        { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
   vidsrc:      { bg: "bg-blue-600",  badge: "bg-blue-500/20 text-blue-300" },
   vidrift:     { bg: "bg-fuchsia-600", badge: "bg-fuchsia-500/20 text-fuchsia-300" },
   "123embed":  { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
@@ -41,7 +42,8 @@ const QUALITY_STYLES: Record<StreamingSource["quality"], string> = {
   Best:   "bg-emerald-400/15 text-emerald-300 border-emerald-300/25",
   Stable: "bg-violet-400/15 text-violet-300 border-violet-300/25",
   Good:   "bg-cyan-400/15 text-cyan-300 border-cyan-300/25",
-  Backup: "bg-amber-400/15 text-amber-300 border-amber-300/25",
+  Ok:     "bg-amber-400/15 text-amber-300 border-amber-300/25",
+  Backup: "bg-zinc-400/15 text-zinc-300 border-zinc-300/25",
 };
 
 const DEFAULT_TIMEOUT = 12000;

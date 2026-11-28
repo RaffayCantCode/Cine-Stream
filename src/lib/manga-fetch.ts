@@ -53,7 +53,11 @@ const ASURA_API = "https://api.asurascans.com/api";
 const MANGAKATANA_BASE = "https://mangakatana.com";
 
 // Bump this whenever fetch logic or data shape changes to instantly drop stale in-memory cache
-const CACHE_VERSION = "v15";
+const CACHE_VERSION = "v16";
+
+// Shared WeebCentral query guard excluding adult, ecchi, harem, and suggestive tags at the source
+const WEEBCENTRAL_SAFE_PARAMS =
+  "official=Any&anime=Any&adult=False&excluded_tag=Ecchi&excluded_tag=Adult&excluded_tag=Hentai&excluded_tag=Smut&excluded_tag=Mature&excluded_tag=Harem&excluded_tag=Yuri&excluded_tag=Yaoi&excluded_tag=Doujinshi&excluded_tag=Gender%20Bender&excluded_tag=Shoujo%20Ai&excluded_tag=Shounen%20Ai";
 
 const BLOCKED_TAGS = new Set([
   "adult",
@@ -72,16 +76,43 @@ const BLOCKED_TAGS = new Set([
   "netorare",
   "incest",
   "milf",
+  "ecchi",
+  "harem",
+  "reverse harem",
+  "mature",
+  "suggestive",
+  "borderline h",
+  "fanservice",
+  "yuri",
+  "yaoi",
+  "shoujo ai",
+  "shounen ai",
+  "girls love",
+  "boys love",
+  "gl",
+  "bl",
+  "gender bender",
+  "genderswap",
+  "tsf",
+  "crossdressing",
+  "lolicon",
+  "shotacon",
+  "eroge",
+  "sexual",
 ]);
 
 const BLOCKED_TITLE_PATTERNS = [
   /\bhentai\b/i,
   /\berotic\b/i,
   /\berotica\b/i,
+  /\becchi\b/i,
+  /\bharem\b/i,
   /\buncensored\b/i,
   /\bsex\b/i,
+  /\bsexual\b/i,
   /\bporn\b/i,
   /\bxxx\b/i,
+  /xxx/i,
   /\bbondage\b/i,
   /\bsmut\b/i,
   /\braw.*adult\b/i,
@@ -95,10 +126,62 @@ const BLOCKED_TITLE_PATTERNS = [
   /\bcreampie\b/i,
   /\bincest\b/i,
   /\bmilf\b/i,
+  /\blewd\b/i,
+  /\bpervert\b/i,
+  /\boppai\b/i,
+  /\bboobs?\b/i,
+  /\bbreasts?\b/i,
+  /\bpanties\b/i,
+  /\blingerie\b/i,
+  /\bnude\b/i,
+  /\bnaked\b/i,
+  /\bsuccubus\b/i,
+  /\bbrothel\b/i,
+  /\bprostitut/i,
+  /\bstripper\b/i,
+  /\bvirgin\b/i,
+  /\btsf\b/i,
+  /\bonimai\b/i,
+  /\bonii-?chan wa oshimai\b/i,
   /\bsecret class\b/i,
   /\bboarding diary\b/i,
   /\bbrawling go\b/i,
   /\berotic scheme\b/i,
+  /\bslave\b/i,
+  /\bconcubine\b/i,
+  /\bstepmom\b/i,
+  /\bstepsister\b/i,
+  /\byuri\b/i,
+  /\byaoi\b/i,
+  /\bfetish\b/i,
+  /\btemptation\b/i,
+  /\bseduce/i,
+  /\blust\b/i,
+  /\bgyaru\b/i,
+  /\b搾取/,
+  /\b奴隷/,
+  /\bエロ/,
+  /\b痴漢/,
+];
+
+const BLOCKED_DESC_PATTERNS = [
+  /\bhentai\b/i,
+  /\berotica\b/i,
+  /\bpornographic\b/i,
+  /\bsmut\b/i,
+  /\bnsfw\b/i,
+  /\b18\+\b/i,
+  /\br-18\b/i,
+  /\bnetorare\b/i,
+  /\bincest\b/i,
+  /\bsexual\s+(?:content|favors?|acts?|relations?|slaves?)\b/i,
+  /\bsex\s+(?:slave|life|partner|appeal)\b/i,
+  /\bhaving\s+sex\b/i,
+  /\bmake\s+love\b/i,
+  /\bexplicit\s+sex/i,
+  /\blewd\b/i,
+  /\becchi\b/i,
+  /\bfanservice\b/i,
 ];
 
 type ContentRating = MangaItem["contentRating"];
@@ -148,14 +231,19 @@ function deriveContentRating(tags?: string[] | null): ContentRating {
 }
 
 /**
- * Single gate for every list/detail surface. Anything tagged Adult, 18+, Smut,
- * NTR, etc. is treated as erotica and rejected so adult manhwa cannot leak in
- * through search, trending, or a stale details cache. Mature/ecchi/harem series
- * remain available as "suggestive".
+ * Strict gate for every list/detail surface. Rejects 18+, erotica, pornographic,
+ * ecchi, harem, mature, suggestive, yuri/yaoi, and TSF series so the Manga
+ * section stays clean and mainstream.
  */
 export function isCleanManga(item: MangaItem): boolean {
   if (!item) return false;
-  if (item.contentRating === "erotica" || item.contentRating === "pornographic") return false;
+  if (
+    item.contentRating === "erotica" ||
+    item.contentRating === "pornographic" ||
+    item.contentRating === "suggestive"
+  ) {
+    return false;
+  }
 
   if (Array.isArray(item.tags)) {
     const hasBlockedTag = item.tags.some((t) => {
@@ -178,6 +266,13 @@ export function isCleanManga(item: MangaItem): boolean {
       for (const pat of BLOCKED_TITLE_PATTERNS) {
         if (pat.test(altLower)) return false;
       }
+    }
+  }
+
+  if (item.description) {
+    const descLower = item.description.toLowerCase();
+    for (const pat of BLOCKED_DESC_PATTERNS) {
+      if (pat.test(descLower)) return false;
     }
   }
 
@@ -737,50 +832,54 @@ export async function getMangaTrending(limit = 32): Promise<MangaItem[]> {
 
   return dedupeRequest(cacheKey, async () => {
     const half = Math.ceil(limit / 2);
+    const fetchCount = Math.max(half * 2, 24);
 
     try {
-      // Fetch dynamic daily trending, latest & popular Manhwa and Manga in parallel across WeebCentral, Asura & MangaKatana
-      const [manhwaRes, mangaRes, latestRes, mkViews, mkLatest, asuraPop] = await Promise.all([
+      // Fetch top mainstream Manhwa and Manga by Subscribers + Popularity (no random Latest Updates noise)
+      const [mangaSubRes, manhwaSubRes, mangaPopRes, manhwaPopRes, asuraPop, mkViews] = await Promise.all([
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Popularity&order=Descending&official=Any&anime=Any&adult=False&limit=${half}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Subscribers&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           { headers: { "HX-Request": "true" }, next: { revalidate: 900 } } as any,
           5000
         ).catch(() => null),
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Popularity&order=Descending&official=Any&anime=Any&adult=False&limit=${half}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Subscribers&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           { headers: { "HX-Request": "true" }, next: { revalidate: 900 } } as any,
           5000
         ).catch(() => null),
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?sort=Latest%20Updates&order=Descending&official=Any&anime=Any&adult=False&limit=${half}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Popularity&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           { headers: { "HX-Request": "true" }, next: { revalidate: 900 } } as any,
           5000
         ).catch(() => null),
-        getMangaKatanaList("views", 1, half).catch(() => [] as MangaItem[]),
-        getMangaKatanaList("latest", 1, half).catch(() => [] as MangaItem[]),
-        getAsuraPopularSeries(half).catch(() => [] as MangaItem[]),
+        fetchWithTimeout(
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Popularity&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
+          { headers: { "HX-Request": "true" }, next: { revalidate: 900 } } as any,
+          5000
+        ).catch(() => null),
+        getAsuraPopularSeries(fetchCount).then((items) =>
+          items.filter((item) => item.type === "manhwa" && isCleanManga(item))
+        ).catch(() => [] as MangaItem[]),
+        getMangaKatanaList("views", 1, fetchCount).then((items) =>
+          items.filter(isCleanManga)
+        ).catch(() => [] as MangaItem[]),
       ]);
 
-      let manhwaItems: MangaItem[] = [];
-      let mangaItems: MangaItem[] = [];
-      let latestItems: MangaItem[] = [];
-
-      if (manhwaRes && manhwaRes.ok) {
-        manhwaItems = parseWeebCentralHtml(await manhwaRes.text()).filter(
-          (item) => item.type === "manhwa" && isCleanManga(item)
-        );
-      }
-      if (mangaRes && mangaRes.ok) {
-        mangaItems = parseWeebCentralHtml(await mangaRes.text()).filter(
-          (item) => item.type === "manga" && isCleanManga(item)
-        );
-      }
-      if (latestRes && latestRes.ok) {
-        latestItems = parseWeebCentralHtml(await latestRes.text()).filter(isCleanManga);
-      }
+      const mangaSubItems = mangaSubRes?.ok
+        ? parseWeebCentralHtml(await mangaSubRes.text()).filter((item) => item.type === "manga" && isCleanManga(item))
+        : [];
+      const manhwaSubItems = manhwaSubRes?.ok
+        ? parseWeebCentralHtml(await manhwaSubRes.text()).filter((item) => item.type === "manhwa" && isCleanManga(item))
+        : [];
+      const mangaPopItems = mangaPopRes?.ok
+        ? parseWeebCentralHtml(await mangaPopRes.text()).filter((item) => item.type === "manga" && isCleanManga(item))
+        : [];
+      const manhwaPopItems = manhwaPopRes?.ok
+        ? parseWeebCentralHtml(await manhwaPopRes.text()).filter((item) => item.type === "manhwa" && isCleanManga(item))
+        : [];
 
       const combined = mergeDedupeMangaLists(
-        [manhwaItems, mangaItems, mkViews, asuraPop, latestItems, mkLatest],
+        [mangaSubItems, manhwaSubItems, mangaPopItems, manhwaPopItems, asuraPop, mkViews],
         limit
       );
 
@@ -824,10 +923,11 @@ export async function getPopularManhwa(limit = 32): Promise<MangaItem[]> {
   if (cached && cached.length > 0) return cached;
 
   return dedupeRequest(cacheKey, async () => {
+    const fetchCount = Math.max(limit * 2, 48);
     try {
-      const [wcRes, wcLatestRes, asuraItems, mkViews] = await Promise.all([
+      const [wcSubRes, wcPopRes, asuraItems, mkViews] = await Promise.all([
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Popularity&order=Descending&official=Any&anime=Any&adult=False&limit=${limit}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Subscribers&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           {
             headers: {
               "HX-Request": "true",
@@ -837,7 +937,7 @@ export async function getPopularManhwa(limit = 32): Promise<MangaItem[]> {
           5000
         ).catch(() => null),
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Latest%20Updates&order=Descending&official=Any&anime=Any&adult=False&limit=${Math.ceil(limit / 2)}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa&sort=Popularity&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           {
             headers: {
               "HX-Request": "true",
@@ -846,30 +946,30 @@ export async function getPopularManhwa(limit = 32): Promise<MangaItem[]> {
           } as any,
           5000
         ).catch(() => null),
-        getAsuraPopularSeries(limit).then((items) =>
+        getAsuraPopularSeries(fetchCount).then((items) =>
           items.filter((item) => item.type === "manhwa" && isCleanManga(item))
         ).catch(() => [] as MangaItem[]),
-        getMangaKatanaList("views", 1, limit).then((items) =>
+        getMangaKatanaList("views", 1, fetchCount).then((items) =>
           items.filter((item) => item.type === "manhwa" && isCleanManga(item))
         ).catch(() => [] as MangaItem[]),
       ]);
 
-      let wcItems: MangaItem[] = [];
-      let wcLatestItems: MangaItem[] = [];
-      if (wcRes && wcRes.ok) {
-        const html = await wcRes.text();
-        wcItems = parseWeebCentralHtml(html).filter(
+      let wcSubItems: MangaItem[] = [];
+      let wcPopItems: MangaItem[] = [];
+      if (wcSubRes && wcSubRes.ok) {
+        const html = await wcSubRes.text();
+        wcSubItems = parseWeebCentralHtml(html).filter(
           (item) => item.type === "manhwa" && isCleanManga(item)
         );
       }
-      if (wcLatestRes && wcLatestRes.ok) {
-        const html = await wcLatestRes.text();
-        wcLatestItems = parseWeebCentralHtml(html).filter(
+      if (wcPopRes && wcPopRes.ok) {
+        const html = await wcPopRes.text();
+        wcPopItems = parseWeebCentralHtml(html).filter(
           (item) => item.type === "manhwa" && isCleanManga(item)
         );
       }
 
-      const combined = mergeDedupeMangaLists([wcItems, asuraItems, wcLatestItems, mkViews], limit);
+      const combined = mergeDedupeMangaLists([wcSubItems, asuraItems, wcPopItems, mkViews], limit);
 
       if (combined.length > 0) {
         setInCache(cacheKey, combined, 900);
@@ -913,10 +1013,13 @@ export async function getPopularManga(limit = 32): Promise<MangaItem[]> {
   if (cached && cached.length > 0) return cached;
 
   return dedupeRequest(cacheKey, async () => {
+    const fetchCount = Math.max(limit * 2, 48);
     try {
-      const [res, latestRes, mkViews, mkNew] = await Promise.all([
+      // Strictly query top mainstream Japanese manga by Subscribers + Popularity + Most Viewed
+      // (no Latest Updates / New 1-chapter noise that floods the feed with obscure ecchi)
+      const [subRes, popRes, mkViews] = await Promise.all([
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Popularity&order=Descending&official=Any&anime=Any&adult=False&limit=${limit}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Subscribers&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           {
             headers: {
               "HX-Request": "true",
@@ -926,7 +1029,7 @@ export async function getPopularManga(limit = 32): Promise<MangaItem[]> {
           5000
         ).catch(() => null),
         fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Latest%20Updates&order=Descending&official=Any&anime=Any&adult=False&limit=${Math.ceil(limit / 2)}`,
+          `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Popularity&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${fetchCount}`,
           {
             headers: {
               "HX-Request": "true",
@@ -935,30 +1038,27 @@ export async function getPopularManga(limit = 32): Promise<MangaItem[]> {
           } as any,
           5000
         ).catch(() => null),
-        getMangaKatanaList("views", 1, limit).then((items) =>
-          items.filter((item) => item.type === "manga" && isCleanManga(item))
-        ).catch(() => [] as MangaItem[]),
-        getMangaKatanaList("new", 1, Math.ceil(limit / 2)).then((items) =>
+        getMangaKatanaList("views", 1, fetchCount).then((items) =>
           items.filter((item) => item.type === "manga" && isCleanManga(item))
         ).catch(() => [] as MangaItem[]),
       ]);
 
-      let wcItems: MangaItem[] = [];
-      let wcLatestItems: MangaItem[] = [];
-      if (res && res.ok) {
-        const html = await res.text();
-        wcItems = parseWeebCentralHtml(html).filter(
+      let wcSubItems: MangaItem[] = [];
+      let wcPopItems: MangaItem[] = [];
+      if (subRes && subRes.ok) {
+        const html = await subRes.text();
+        wcSubItems = parseWeebCentralHtml(html).filter(
           (item) => item.type === "manga" && isCleanManga(item)
         );
       }
-      if (latestRes && latestRes.ok) {
-        const html = await latestRes.text();
-        wcLatestItems = parseWeebCentralHtml(html).filter(
+      if (popRes && popRes.ok) {
+        const html = await popRes.text();
+        wcPopItems = parseWeebCentralHtml(html).filter(
           (item) => item.type === "manga" && isCleanManga(item)
         );
       }
 
-      const combined = mergeDedupeMangaLists([wcItems, mkViews, wcLatestItems, mkNew], limit);
+      const combined = mergeDedupeMangaLists([wcSubItems, wcPopItems, mkViews], limit);
       if (combined.length > 0) {
         setInCache(cacheKey, combined, 900);
         return combined;
@@ -994,7 +1094,7 @@ export async function getLatestMangaUpdates(limit = 32): Promise<MangaItem[]> {
   return dedupeRequest(cacheKey, async () => {
     try {
       const res = await fetchWithTimeout(
-        `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Latest%20Updates&order=Descending&official=Any&anime=Any&adult=False&limit=${limit}`,
+        `${WEEBCENTRAL_BASE}/search/data?included_type=Manga&sort=Latest%20Updates&order=Descending&${WEEBCENTRAL_SAFE_PARAMS}&limit=${limit}`,
         {
           headers: {
             "HX-Request": "true",
@@ -1119,7 +1219,7 @@ export async function searchManga(
 
         const [wcRes, mkResults, asuraResults] = await Promise.all([
           fetchWithTimeout(
-            `${WEEBCENTRAL_BASE}/search/data?official=Any&anime=Any&adult=False${sortParam}${typeParam}${tagParam}${textParam}&offset=${offset}&limit=${limit}`,
+            `${WEEBCENTRAL_BASE}/search/data?${WEEBCENTRAL_SAFE_PARAMS}${sortParam}${typeParam}${tagParam}${textParam}&offset=${offset}&limit=${limit}`,
             {
               headers: {
                 "HX-Request": "true",
@@ -1158,7 +1258,7 @@ export async function searchManga(
 
         const [manhwaRes, mangaRes] = await Promise.all([
           fetchWithTimeout(
-            `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa${tagParam}${sortParam}&adult=False&offset=${halfOffset}&limit=${halfLimit}`,
+            `${WEEBCENTRAL_BASE}/search/data?included_type=Manhwa${tagParam}${sortParam}&${WEEBCENTRAL_SAFE_PARAMS}&offset=${halfOffset}&limit=${halfLimit}`,
             {
               headers: {
                 "HX-Request": "true",
@@ -1168,7 +1268,7 @@ export async function searchManga(
             5000
           ).catch(() => null),
           fetchWithTimeout(
-            `${WEEBCENTRAL_BASE}/search/data?included_type=Manga${tagParam}${sortParam}&adult=False&offset=${halfOffset}&limit=${halfLimit}`,
+            `${WEEBCENTRAL_BASE}/search/data?included_type=Manga${tagParam}${sortParam}&${WEEBCENTRAL_SAFE_PARAMS}&offset=${halfOffset}&limit=${halfLimit}`,
             {
               headers: {
                 "HX-Request": "true",
@@ -1214,7 +1314,7 @@ export async function searchManga(
             : "";
 
         const res = await fetchWithTimeout(
-          `${WEEBCENTRAL_BASE}/search/data?official=Any&anime=Any&adult=False${sortParam}${typeParam}${tagParam}&offset=${offset}&limit=${limit}`,
+          `${WEEBCENTRAL_BASE}/search/data?${WEEBCENTRAL_SAFE_PARAMS}${sortParam}${typeParam}${tagParam}&offset=${offset}&limit=${limit}`,
           {
             headers: {
               "HX-Request": "true",
@@ -1322,7 +1422,7 @@ async function searchWeebCentralDirect(query: string, limit = 8): Promise<MangaI
   if (!query?.trim()) return [];
   try {
     const res = await fetchWithTimeout(
-      `${WEEBCENTRAL_BASE}/search/data?official=Any&anime=Any&adult=False&sort=Popularity&order=Descending&text=${encodeURIComponent(query.trim())}&limit=${limit}`,
+      `${WEEBCENTRAL_BASE}/search/data?${WEEBCENTRAL_SAFE_PARAMS}&sort=Popularity&order=Descending&text=${encodeURIComponent(query.trim())}&limit=${limit}`,
       { headers: { "HX-Request": "true" }, cache: "no-store" },
       5500
     );

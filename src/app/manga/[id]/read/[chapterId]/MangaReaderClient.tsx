@@ -1485,7 +1485,14 @@ export default function MangaReaderClient({
       {/* MAIN READING AREA */}
       {readerMode === "webtoon" ? (
         <main
-          className="relative z-10 flex min-h-screen w-full flex-col items-center overflow-x-auto"
+          onClick={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest("a, button, input, select, textarea, [role='button']")) {
+              return;
+            }
+            toggleControls();
+          }}
+          className="relative z-10 flex min-h-screen w-full cursor-pointer flex-col items-center overflow-x-auto"
           style={{
             paddingTop: "max(3.9rem, calc(3.5rem + env(safe-area-inset-top, 0px)))",
             paddingBottom: "max(6.5rem, calc(5.5rem + env(safe-area-inset-bottom, 0px)))",
@@ -1513,7 +1520,6 @@ export default function MangaReaderClient({
                     if (el) pageRefs.current.set(pageNum, el);
                     else pageRefs.current.delete(pageNum);
                   }}
-                  onTap={toggleControls}
                 />
               );
             })}

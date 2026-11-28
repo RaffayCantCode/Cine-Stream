@@ -6,15 +6,14 @@ import { useTheme } from "@/context/ThemeContext";
 import { getTheme } from "@/lib/themes";
 
 const normalizePath = (p: string) => p.replace(/\/+$/, "") || "/";
+const isWatchRoute = (p: string) => p === "/watch" || p.startsWith("/watch/");
 
 /**
  * Subscription-grade instant navigation indicator.
  *
- * Instead of blocking the screen with a full-screen splash overlay on every
- * click, this renders a sleek, GPU-composited top accent progress bar while a
- * route transition is in flight and completes immediately when the new route
- * commits — giving every navigation across Home, Movies, Shows, Anime, and
- * detail pages an instant, fluid streaming-app feel.
+ * Renders a sleek, GPU-composited top accent progress bar while a route
+ * transition is in flight, completes immediately on route commit, and never
+ * renders or lingers on `/watch/*` media player pages.
  */
 export function NavigationLoader() {
   const pathname = usePathname();
@@ -22,18 +21,17 @@ export function NavigationLoader() {
   const accent = getTheme(theme).accent;
 
   const [state, setState] = useState<"idle" | "loading" | "finishing">("idle");
+  const stateRef = useRef<"idle" | "loading" | "finishing">("idle");
   const finishTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
   const activePathRef = useRef(normalizePath(pathname));
 
-  const startProgress = (targetPath: string) => {
-    const currentPath = activePathRef.current;
-    if (targetPath === currentPath) return;
-    // Skip bar for seamless episode switches inside the watch player
-    if (currentPath.startsWith("/watch/") && targetPath.startsWith("/watch/")) {
-      return;
-    }
+  const setBarState = (next: "idle" | "loading" | "finishing") => {
+    stateRef.current = next;
+    setState(next);
+  };
 
+  const clearTimers = () => {
     if (finishTimerRef.current !== null) {
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
@@ -42,14 +40,26 @@ export function NavigationLoader() {
       window.clearTimeout(safetyTimerRef.current);
       safetyTimerRef.current = null;
     }
+  };
 
-    setState("loading");
+  const startProgress = (targetPath: string) => {
+    const currentPath = activePathRef.current;
+    if (targetPath === currentPath) return;
+    // Never show the progress bar when entering or switching within media player pages
+    if (isWatchRoute(targetPath) || isWatchRoute(currentPath)) {
+      clearTimers();
+      setBarState("idle");
+      return;
+    }
 
-    // Hard safety cap so a cancelled/aborted navigation never leaves the bar stuck
+    clearTimers();
+    setBarState("loading");
+
+    // Hard safety cap so an aborted navigation never leaves the bar stuck
     safetyTimerRef.current = window.setTimeout(() => {
       safetyTimerRef.current = null;
-      setState("idle");
-    }, 6000);
+      setBarState("idle");
+    }, 4500);
   };
 
   // Detect internal link clicks immediately on pointer click
@@ -107,7 +117,7 @@ export function NavigationLoader() {
     return () => navigation?.removeEventListener("navigate", onNavigate);
   }, []);
 
-  // Complete immediately when the new route commits
+  // Complete immediately when the new route commits, and unconditionally clear on /watch/*
   useEffect(() => {
     const nextPath = normalizePath(pathname);
     activePathRef.current = nextPath;
@@ -117,12 +127,20 @@ export function NavigationLoader() {
       safetyTimerRef.current = null;
     }
 
-    if (state === "loading") {
-      setState("finishing");
+    if (isWatchRoute(nextPath)) {
+      clearTimers();
+      if (stateRef.current !== "idle") {
+        setBarState("idle");
+      }
+      return;
+    }
+
+    if (stateRef.current === "loading") {
+      setBarState("finishing");
       finishTimerRef.current = window.setTimeout(() => {
         finishTimerRef.current = null;
-        setState("idle");
-      }, 220);
+        setBarState("idle");
+      }, 200);
     }
 
     return () => {
@@ -133,7 +151,7 @@ export function NavigationLoader() {
     };
   }, [pathname]);
 
-  if (state === "idle") return null;
+  if (state === "idle" || isWatchRoute(normalizePath(pathname))) return null;
 
   return (
     <div

@@ -5,7 +5,17 @@ import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Sidebar } from "@/components/Sidebar";
 import { MangaItem, MangaChapter } from "@/lib/manga-fetch";
-import { getMangaTheme, mangaThemeStyle, resolveMangaKind } from "@/lib/manga-theme";
+import { resolveMangaKind } from "@/lib/manga-theme";
+import {
+  buildPaletteFromSeed,
+  extractCoverPalette,
+  getCachedCoverPalette,
+  proxiedImageUrl,
+  readableTextOn,
+  setCachedCoverPalette,
+  withAlpha,
+  type CoverPalette,
+} from "@/lib/cover-palette";
 import { 
   getLocalMangaProgress, 
   fetchServerMangaProgress, 
@@ -68,19 +78,40 @@ export default function MangaDetailsClient({
   );
   const [readTick, setReadTick] = useState(0);
 
-  const [sessionCover, setSessionCover] = useState<string | null>(null);
-  const [sessionType, setSessionType] = useState<string | null>(null);
+  const [sessionCover, setSessionCover] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const saved = sessionStorage.getItem(`cs_manga_cover_${id}`);
+      return saved && !saved.includes("icon-512.png") ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [sessionType, setSessionType] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return sessionStorage.getItem(`cs_manga_type_${id}`) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [fallbackCoverOverride, setFallbackCoverOverride] = useState<string | null>(null);
+  const coverFailoverTierRef = useRef<number>(0);
 
   useEffect(() => {
+    coverFailoverTierRef.current = 0;
+    setFallbackCoverOverride(null);
     if (typeof window !== "undefined") {
-      const saved = sessionStorage.getItem(`cs_manga_cover_${id}`);
-      if (saved && !saved.includes("icon-512.png")) {
-        setSessionCover(saved);
-      }
-      const savedType = sessionStorage.getItem(`cs_manga_type_${id}`);
-      if (savedType) {
-        setSessionType(savedType);
-      }
+      try {
+        const saved = sessionStorage.getItem(`cs_manga_cover_${id}`);
+        if (saved && !saved.includes("icon-512.png")) {
+          setSessionCover(saved);
+        }
+        const savedType = sessionStorage.getItem(`cs_manga_type_${id}`);
+        if (savedType) {
+          setSessionType(savedType);
+        }
+      } catch {}
     }
   }, [id]);
 
@@ -93,16 +124,131 @@ export default function MangaDetailsClient({
     });
   }, [manga?.type, manga?.tags, manga?.title, initialManga?.type, initialManga?.title, id, sessionType]);
 
-  const theme = useMemo(() => getMangaTheme(effectiveType), [effectiveType]);
-  const primaryCtaClass = theme.isManhwa
-    ? "text-white shadow-xl"
-    : "bg-[#E5E5E5] hover:bg-white text-[#090F15] shadow-xl shadow-black/40";
-  const primaryCtaStyle = theme.isManhwa
-    ? {
-        background: theme.gradient,
-        boxShadow: "0 20px 46px -18px rgba(157,3,252,0.75)",
+  const effectiveCover = useMemo(() => {
+    if (fallbackCoverOverride) return fallbackCoverOverride;
+    if (manga?.coverImage && !manga.coverImage.includes("icon-512.png")) {
+      return manga.coverImage;
+    }
+    if (sessionCover && !sessionCover.includes("icon-512.png")) {
+      return sessionCover;
+    }
+    return manga?.coverImage || "/icon-512.png";
+  }, [fallbackCoverOverride, manga?.coverImage, sessionCover]);
+
+  // Dynamic cover-extracted palette (applies to both Manga & Manhwa — no hardcoded violet/monochrome theme)
+  const paletteCacheId = `manga-${id}`;
+  const [coverPalette, setCoverPalette] = useState<CoverPalette>(() => {
+    if (typeof window !== "undefined") {
+      const cached = getCachedCoverPalette(paletteCacheId);
+      if (cached) return cached;
+    }
+    return buildPaletteFromSeed(`${id}|${initialManga?.title || ""}`);
+  });
+
+  useEffect(() => {
+    const cached = getCachedCoverPalette(paletteCacheId);
+    if (cached) {
+      setCoverPalette(cached);
+    } else {
+      setCoverPalette(buildPaletteFromSeed(`${id}|${manga?.title || initialManga?.title || ""}`));
+    }
+  }, [paletteCacheId, id, manga?.title, initialManga?.title]);
+
+  useEffect(() => {
+    if (!effectiveCover || effectiveCover.includes("icon-512.png")) return;
+    let cancelled = false;
+    const sampleUrl = effectiveCover.startsWith("http")
+      ? proxiedImageUrl(effectiveCover)
+      : effectiveCover;
+
+    extractCoverPalette(sampleUrl)
+      .then((extracted) => {
+        if (cancelled) return null;
+        if (extracted) return extracted;
+        return effectiveCover.startsWith("http") ? extractCoverPalette(effectiveCover) : null;
+      })
+      .then((palette) => {
+        if (!cancelled && palette) {
+          setCoverPalette(palette);
+          setCachedCoverPalette(paletteCacheId, palette);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveCover, paletteCacheId]);
+
+  const accent = coverPalette.accent;
+  const accent2 = coverPalette.accent2;
+  const accentRgb = coverPalette.accentRgb;
+  const accent2Rgb = coverPalette.accent2Rgb;
+  const accentGradient = `linear-gradient(135deg, ${accent} 0%, ${accent2} 100%)`;
+  const ctaTextColor = readableTextOn(accentRgb);
+
+  const primaryCtaStyle = useMemo(
+    () => ({
+      background: accentGradient,
+      color: ctaTextColor,
+      boxShadow: `0 18px 42px -14px ${withAlpha(accentRgb, 0.72)}`,
+    }),
+    [accentGradient, ctaTextColor, accentRgb]
+  );
+
+  // Smart 3-tier cover failover (direct -> edge image-proxy -> alternate manga source -> placeholder)
+  const handleCoverError = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      const target = e.currentTarget;
+      const rawUrl =
+        (manga?.coverImage && !manga.coverImage.includes("icon-512.png") ? manga.coverImage : null) ||
+        sessionCover ||
+        "";
+
+      // Tier 1: Try sessionCover if different from failing src
+      if (coverFailoverTierRef.current < 1 && sessionCover && target.src !== sessionCover && !sessionCover.includes("icon-512.png")) {
+        coverFailoverTierRef.current = 1;
+        setFallbackCoverOverride(sessionCover);
+        return;
       }
-    : undefined;
+
+      // Tier 2: Retry through same-origin Edge image proxy (bypasses Asura/WeebCentral hotlink blocks)
+      if (coverFailoverTierRef.current < 2 && rawUrl.startsWith("https://")) {
+        coverFailoverTierRef.current = 2;
+        const proxied = `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+        setFallbackCoverOverride(proxied);
+        return;
+      }
+
+      // Tier 3: Ask alternate manga source for a working cover by title
+      if (coverFailoverTierRef.current < 3 && manga?.title) {
+        coverFailoverTierRef.current = 3;
+        const srcParam = manga.source ? `&excludeSource=${encodeURIComponent(manga.source)}` : "";
+        fetch(`/api/manga/cover-fallback?title=${encodeURIComponent(manga.title)}${srcParam}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.coverUrl && typeof data.coverUrl === "string") {
+              try {
+                sessionStorage.setItem(`cs_manga_cover_${id}`, data.coverUrl);
+              } catch {}
+              setFallbackCoverOverride(data.coverUrl);
+            } else {
+              setFallbackCoverOverride("/icon-512.png");
+            }
+          })
+          .catch(() => {
+            setFallbackCoverOverride("/icon-512.png");
+          });
+        return;
+      }
+
+      // Tier 4: Final fallback
+      if (!target.src.includes("icon-512.png")) {
+        setFallbackCoverOverride("/icon-512.png");
+      }
+    },
+    [id, manga?.coverImage, manga?.title, manga?.source, sessionCover]
+  );
 
   const { isSaved, toggle } = useWatchlist();
   const inWatchlist = manga ? isSaved(manga.id, effectiveType) : false;
@@ -333,24 +479,18 @@ export default function MangaDetailsClient({
     }
   }, [id, manga?.coverImage, effectiveType, manga?.title]);
 
-  const effectiveCover = useMemo(() => {
-    if (manga?.coverImage && !manga.coverImage.includes("icon-512.png")) {
-      return manga.coverImage;
-    }
-    if (sessionCover) {
-      return sessionCover;
-    }
-    return manga?.coverImage || "/icon-512.png";
-  }, [manga?.coverImage, sessionCover]);
-
   const effectiveBanner = useMemo(() => {
+    if (fallbackCoverOverride && !fallbackCoverOverride.includes("icon-512.png")) {
+      return fallbackCoverOverride;
+    }
     if (manga?.bannerImage && !manga.bannerImage.includes("icon-512.png")) {
       return manga.bannerImage;
     }
     return effectiveCover;
-  }, [manga?.bannerImage, effectiveCover]);
+  }, [fallbackCoverOverride, manga?.bannerImage, effectiveCover]);
 
-  const mangaBackdropUrl = effectiveBanner || effectiveCover || null;
+  const mangaBackdropUrl =
+    effectiveBanner && !effectiveBanner.includes("icon-512.png") ? effectiveBanner : null;
 
   const { theme: globalTheme } = useTheme();
   const isGlobalTheme = globalTheme === "global";
@@ -377,17 +517,21 @@ export default function MangaDetailsClient({
   return (
     <div
       className={`relative min-h-screen ${pageBgClass} text-foreground pb-24 select-none overflow-x-clip transition-colors duration-500`}
-      style={mangaThemeStyle(effectiveType) as React.CSSProperties}
+      style={
+        {
+          "--manga-accent": accent,
+          "--manga-accent-2": accent2,
+        } as React.CSSProperties
+      }
     >
-      {/* Ambient Backdrop Glow - changes background color according to media backdrop colors (global theme only) */}
-      <AmbientBackdropGlow backdropUrl={mangaBackdropUrl} />
+      {/* Ambient Backdrop Glow - adapts to cover colors on global theme */}
+      <AmbientBackdropGlow backdropUrl={mangaBackdropUrl} opacity={0.45} overlayClassName="bg-[#07080d]/55" />
 
+      {/* Cover-extracted dynamic radial ambient wash */}
       <div
-        className="pointer-events-none fixed inset-0 z-0"
+        className="pointer-events-none fixed inset-0 z-0 transition-all duration-700"
         style={{
-          background: theme.isManhwa
-            ? "radial-gradient(circle at 18% 8%, rgba(157,3,252,0.16) 0%, transparent 42%), radial-gradient(circle at 85% 22%, rgba(252,3,173,0.10) 0%, transparent 46%)"
-            : "radial-gradient(circle at 18% 8%, rgba(255,255,255,0.07) 0%, transparent 42%), radial-gradient(circle at 85% 22%, rgba(255,255,255,0.035) 0%, transparent 46%)",
+          background: `radial-gradient(ellipse 65% 45% at 18% 8%, ${withAlpha(accentRgb, 0.24)} 0%, transparent 62%), radial-gradient(ellipse 55% 45% at 85% 24%, ${withAlpha(accent2Rgb, 0.16)} 0%, transparent 62%)`,
         }}
       />
 
@@ -424,119 +568,128 @@ export default function MangaDetailsClient({
           </div>
         ) : manga && (
           <div className="relative overflow-hidden border-b border-white/10 pb-12 pt-4">
-            {/* Background Blur Backdrop */}
+            {/* Cover-extracted hero wash */}
             <div
-              className="absolute inset-0 bg-cover bg-center opacity-10 blur-3xl scale-125 pointer-events-none"
-              style={{ backgroundImage: `url(${effectiveCover})` }}
-            />
-            {/* Identity wash */}
-            <div
-              className="absolute inset-0 pointer-events-none"
+              className="absolute inset-0 pointer-events-none transition-all duration-700"
               style={{
-                background: theme.isManhwa
-                  ? "linear-gradient(115deg, rgba(157,3,252,0.20) 0%, transparent 42%, rgba(252,3,173,0.14) 100%)"
-                  : "linear-gradient(115deg, rgba(255,255,255,0.10) 0%, transparent 45%, rgba(255,255,255,0.05) 100%)",
+                background: `linear-gradient(120deg, ${withAlpha(accentRgb, 0.22)} 0%, transparent 46%, ${withAlpha(accent2Rgb, 0.14)} 100%)`,
               }}
             />
             <div
-              className="absolute inset-x-0 bottom-0 h-[3px]"
-              style={{ background: theme.gradient }}
+              className="absolute inset-x-0 bottom-0 h-[3px] transition-all duration-700"
+              style={{ background: accentGradient }}
             />
 
             <div className="relative w-full px-5 sm:px-8 md:px-12">
               <div className="flex flex-col md:flex-row gap-8 lg:gap-12 items-start">
                 
                 {/* Poster Cover */}
-                <div className="w-48 sm:w-60 md:w-72 aspect-[2/3] shrink-0 rounded-3xl overflow-hidden shadow-2xl border border-white/10 relative group mx-auto md:mx-0">
+                <div
+                  className="w-48 sm:w-60 md:w-72 aspect-[2/3] shrink-0 rounded-3xl overflow-hidden shadow-2xl border relative group mx-auto md:mx-0 transition-all duration-500"
+                  style={{
+                    borderColor: withAlpha(accentRgb, 0.35),
+                    boxShadow: `0 25px 60px -15px ${withAlpha(accentRgb, 0.45)}`,
+                  }}
+                >
                   <div
                     className="absolute inset-0 z-10 rounded-3xl pointer-events-none"
-                    style={{ boxShadow: `inset 0 0 0 1px ${theme.border}` }}
+                    style={{ boxShadow: `inset 0 0 0 1px ${withAlpha(accentRgb, 0.45)}` }}
                   />
                   <img
                     src={effectiveCover}
                     alt={manga.title}
                     referrerPolicy="no-referrer"
                     decoding="async"
-                    onError={(e) => {
-                      const target = e.currentTarget;
-                      if (sessionCover && target.src !== sessionCover) {
-                        target.src = sessionCover;
-                      } else if (!target.src.includes("icon-512.png")) {
-                        target.src = "/icon-512.png";
-                      }
-                    }}
+                    onError={handleCoverError}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
-                  <div className={`absolute top-3 left-3 z-20 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider backdrop-blur-md border shadow-lg ${theme.chipClass}`}>
+                  <div
+                    className="absolute top-3 left-3 z-20 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider backdrop-blur-md border shadow-lg"
+                    style={{
+                      background: withAlpha(accentRgb, 0.85),
+                      borderColor: withAlpha(accent2Rgb, 0.6),
+                      color: ctaTextColor,
+                    }}
+                  >
                     {effectiveType}
                   </div>
                 </div>
 
                 {/* Info & Metadata */}
                 <div className="flex-1 space-y-5 text-left w-full">
-                  <Link
-                    href="/manga"
-                    className="inline-flex items-center gap-2 text-xs font-bold text-zinc-400 hover:text-primary transition-colors mb-2"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>{effectiveType === "manhwa" ? "All Manhwa" : effectiveType === "manhua" ? "All Manhua" : "All Manga"}</span>
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Link
+                      href="/manga"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-extrabold text-white bg-black/50 hover:bg-black/70 border border-white/25 hover:border-white/45 backdrop-blur-xl shadow-lg transition-all duration-200 hover:-translate-x-0.5 active:scale-95"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" style={{ color: accent }} />
+                      <span>{effectiveType === "manhwa" ? "All Manhwa" : effectiveType === "manhua" ? "All Manhua" : "All Manga"}</span>
+                    </Link>
 
-                  <div className="flex items-center gap-2">
                     <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider border backdrop-blur-md"
                       style={{
-                        color: theme.isManhwa ? theme.text : "#ffffff",
-                        borderColor: theme.isManhwa ? "rgba(200,64,255,0.45)" : "rgba(255,255,255,0.28)",
-                        background: theme.isManhwa ? "rgba(157,3,252,0.14)" : "rgba(255,255,255,0.06)",
+                        color: accent,
+                        borderColor: withAlpha(accentRgb, 0.45),
+                        background: withAlpha(accentRgb, 0.14),
                       }}
                     >
-                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: theme.gradient }} />
-                      {theme.isManhwa ? "Manhwa · Violet → Magenta" : "Manga · Monochrome"}
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: accentGradient }} />
+                      {effectiveType}
                     </span>
                   </div>
 
-                  <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
+                  <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight drop-shadow-sm">
                     {manga.title}
                   </h1>
                   <div
-                    className="h-[3px] w-24 rounded-full -mt-2"
-                    style={{ background: theme.gradient }}
+                    className="h-[3px] w-24 rounded-full -mt-2 transition-all duration-700"
+                    style={{ background: accentGradient }}
                   />
 
                   {/* Status & Metadata Badges */}
                   <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold">
-                    <span className="px-3.5 py-1 rounded-full bg-primary/15 text-primary border border-primary/30 capitalize font-black">
+                    <span
+                      className="px-3.5 py-1 rounded-full border capitalize font-black"
+                      style={{
+                        background: withAlpha(accentRgb, 0.18),
+                        color: accent,
+                        borderColor: withAlpha(accentRgb, 0.4),
+                      }}
+                    >
                       {manga.status}
                     </span>
                     {manga.releaseYear && (
-                      <span className="px-3 py-1 rounded-full bg-white/[0.06] text-white/80 border border-white/[0.08]">
+                      <span className="px-3 py-1 rounded-full bg-white/[0.08] text-white/90 border border-white/[0.12]">
                         {manga.releaseYear}
                       </span>
                     )}
                     {chapters.length > 0 ? (
-                      <span className="px-3 py-1 rounded-full bg-white/[0.06] text-white/80 border border-white/[0.08]">
+                      <span className="px-3 py-1 rounded-full bg-white/[0.08] text-white/90 border border-white/[0.12]">
                         {chapters.length} Chapters
                       </span>
                     ) : isChaptersLoading ? (
-                      <span className="px-3 py-1 rounded-full bg-white/[0.06] text-primary/80 border border-white/[0.08] flex items-center gap-1.5">
-                        <Loader2 className="w-3 h-3 animate-spin text-primary" />
+                      <span
+                        className="px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.1] flex items-center gap-1.5"
+                        style={{ color: accent }}
+                      >
+                        <Loader2 className="w-3 h-3 animate-spin" style={{ color: accent }} />
                         <span>Loading Chapters...</span>
                       </span>
                     ) : null}
                     {manga.authors && manga.authors.length > 0 && (
-                      <span className="text-white/60 flex items-center gap-1.5 ml-2 font-semibold">
-                        <Users className="w-3.5 h-3.5 text-primary" />
+                      <span className="text-white/75 flex items-center gap-1.5 ml-2 font-semibold">
+                        <Users className="w-3.5 h-3.5" style={{ color: accent }} />
                         <span>{manga.authors.join(", ")}</span>
                       </span>
                     )}
                   </div>
 
                   {/* Synopsis */}
-                  <div className="max-w-3xl text-sm leading-relaxed text-zinc-300 font-medium">
+                  <div className="max-w-3xl text-sm leading-relaxed text-zinc-200 font-medium">
                     <div
                       ref={descRef}
-                      className={`whitespace-pre-line text-zinc-300 ${
+                      className={`whitespace-pre-line text-zinc-200/90 ${
                         !isDescExpanded ? "line-clamp-3" : "line-clamp-none"
                       }`}
                     >
@@ -546,7 +699,8 @@ export default function MangaDetailsClient({
                       <button
                         type="button"
                         onClick={() => setIsDescExpanded((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 text-xs font-black text-primary hover:opacity-80 mt-2.5 py-1 px-2.5 -ml-2.5 rounded-lg hover:bg-primary/10 transition-colors cursor-pointer touch-manipulation focus:outline-none select-none"
+                        style={{ color: accent }}
+                        className="inline-flex items-center gap-1.5 text-xs font-black hover:opacity-80 mt-2.5 py-1 px-2.5 -ml-2.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer touch-manipulation focus:outline-none select-none"
                       >
                         <span>{isDescExpanded ? "Show Less" : "Read More"}</span>
                         {isDescExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -559,7 +713,8 @@ export default function MangaDetailsClient({
                     {manga.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="px-3 py-1 rounded-xl text-[11px] font-bold bg-white/[0.04] text-white/70 border border-white/[0.06]"
+                        className="px-3 py-1 rounded-xl text-[11px] font-bold bg-white/[0.06] text-white/85 border"
+                        style={{ borderColor: withAlpha(accentRgb, 0.22) }}
                       >
                         {tag}
                       </span>
@@ -572,18 +727,18 @@ export default function MangaDetailsClient({
                       <Link
                         href={`/manga/${manga.id}/read/${resumeChapter.id}?title=${encodeURIComponent(manga.title)}&ch=${encodeURIComponent(progress?.chapterNumber || "")}&cover=${encodeURIComponent(effectiveCover)}&type=${encodeURIComponent(effectiveType)}`}
                         style={primaryCtaStyle}
-                        className={`inline-flex items-center gap-2.5 font-extrabold px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl text-xs sm:text-sm transition-all duration-300 hover:scale-[1.03] active:scale-95 cursor-pointer touch-manipulation ${primaryCtaClass}`}
+                        className="inline-flex items-center gap-2.5 font-extrabold px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl text-xs sm:text-sm transition-all duration-300 hover:scale-[1.03] hover:brightness-110 active:scale-95 cursor-pointer touch-manipulation"
                       >
-                        <Play className={`w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5 ${theme.isManhwa ? "text-white" : "text-[#090F15]"}`} />
+                        <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
                         <span>Continue Chapter {progress?.chapterNumber}</span>
                       </Link>
                     ) : firstChapter ? (
                       <Link
                         href={`/manga/${manga.id}/read/${firstChapter.id}?title=${encodeURIComponent(manga.title)}&ch=${encodeURIComponent(firstChapter.chapterNumber)}&cover=${encodeURIComponent(effectiveCover)}&type=${encodeURIComponent(effectiveType)}`}
                         style={primaryCtaStyle}
-                        className={`inline-flex items-center gap-2.5 font-extrabold px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl text-xs sm:text-sm transition-all duration-300 hover:scale-[1.03] active:scale-95 cursor-pointer touch-manipulation ${primaryCtaClass}`}
+                        className="inline-flex items-center gap-2.5 font-extrabold px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl text-xs sm:text-sm transition-all duration-300 hover:scale-[1.03] hover:brightness-110 active:scale-95 cursor-pointer touch-manipulation"
                       >
-                        <Play className={`w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5 ${theme.isManhwa ? "text-white" : "text-[#090F15]"}`} />
+                        <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
                         <span>Start Reading (Ch. {firstChapter.chapterNumber})</span>
                       </Link>
                     ) : isChaptersLoading ? (
@@ -604,10 +759,20 @@ export default function MangaDetailsClient({
                           posterPath: effectiveCover,
                         });
                       }}
+                      style={
+                        inWatchlist
+                          ? {
+                              background: withAlpha(accentRgb, 0.2),
+                              borderColor: accent,
+                              color: accent,
+                              boxShadow: `0 10px 26px -10px ${withAlpha(accentRgb, 0.5)}`,
+                            }
+                          : undefined
+                      }
                       className={`flex items-center gap-2 px-6 py-3.5 sm:py-4 rounded-2xl font-extrabold text-xs sm:text-sm border transition-all duration-300 active:scale-95 cursor-pointer touch-manipulation ${
                         inWatchlist
-                          ? "bg-primary/20 border-primary text-primary shadow-lg shadow-primary/20"
-                          : "bg-white/[0.08] hover:bg-white/[0.14] border-white/10 text-white"
+                          ? ""
+                          : "bg-white/[0.08] hover:bg-white/[0.15] border-white/15 text-white"
                       }`}
                     >
                       <Bookmark className={`w-4 h-4 ${inWatchlist ? "fill-current" : ""}`} />
@@ -625,7 +790,13 @@ export default function MangaDetailsClient({
         <div className="w-full px-5 sm:px-8 md:px-12 pt-10 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-white/10">
             <div className="flex items-center gap-3">
-              <div className="w-1.5 h-6 bg-primary rounded-full shadow-[0_0_10px_hsl(var(--primary))]" />
+              <div
+                className="w-1.5 h-6 rounded-full"
+                style={{
+                  background: accentGradient,
+                  boxShadow: `0 0 12px ${withAlpha(accentRgb, 0.7)}`,
+                }}
+              />
               <h2 className="text-2xl font-black text-white tracking-tight">
                 Chapters {chapters.length > 0 && `(${chapters.length})`}
               </h2>
@@ -641,16 +812,21 @@ export default function MangaDetailsClient({
                     value={chapterSearch}
                     onChange={(e) => setChapterSearch(e.target.value)}
                     placeholder="Search chapter number..."
-                    className="w-full h-10 pl-10 pr-4 bg-white/[0.04] border border-white/10 rounded-xl text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-primary/60 transition-colors"
+                    className="w-full h-10 pl-10 pr-4 bg-white/[0.04] border border-white/10 rounded-xl text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/40 transition-colors"
                   />
                 </div>
 
                 <button
                   onClick={() => setSortOrder(sortOrder === "desc" ? "asc" : "desc")}
-                  className="flex items-center gap-2 h-10 px-4 rounded-xl bg-primary/15 hover:bg-primary/25 border border-primary/40 text-xs font-black text-primary hover:text-white transition-all cursor-pointer shadow-sm touch-manipulation"
+                  style={{
+                    background: withAlpha(accentRgb, 0.16),
+                    borderColor: withAlpha(accentRgb, 0.42),
+                    color: accent,
+                  }}
+                  className="flex items-center gap-2 h-10 px-4 rounded-xl border text-xs font-black hover:brightness-125 transition-all cursor-pointer shadow-sm touch-manipulation"
                   title="Toggle chapter order"
                 >
-                  <ArrowUpDown className="w-3.5 h-3.5 text-primary" />
+                  <ArrowUpDown className="w-3.5 h-3.5" style={{ color: accent }} />
                   <span>{sortOrder === "desc" ? "Latest First" : "Oldest First"}</span>
                 </button>
               </div>
@@ -671,38 +847,61 @@ export default function MangaDetailsClient({
                 const isRead = isCurrentRead || isChapterRead(manga?.id || id, ch.id, ch.chapterNumber, progress?.chapterNumber);
 
                 return (
-                  <Link
+                    <Link
                     key={ch.id}
                     href={`/manga/${manga?.id || id}/read/${ch.id}?title=${encodeURIComponent(manga?.title || "")}&ch=${encodeURIComponent(ch.chapterNumber)}&cover=${encodeURIComponent(effectiveCover)}&type=${encodeURIComponent(effectiveType)}`}
+                    style={
+                      isCurrentRead
+                        ? {
+                            background: withAlpha(accentRgb, 0.16),
+                            borderColor: withAlpha(accentRgb, 0.55),
+                            color: accent,
+                          }
+                        : undefined
+                    }
                     className={`group relative flex items-center justify-between px-5 py-4 rounded-2xl border transition-all duration-200 cursor-pointer touch-manipulation active:scale-[0.99] ${
                       isCurrentRead
-                        ? "bg-primary/15 border-primary/50 text-primary shadow-md shadow-primary/10"
+                        ? "shadow-md"
                         : isRead
-                        ? "bg-card/30 border-white/[0.04] text-white/70 hover:border-primary/30 hover:text-white"
-                        : "bg-card/50 border-white/[0.06] hover:bg-white/[0.06] hover:border-primary/40 text-white"
+                        ? "bg-card/30 border-white/[0.05] text-white/70 hover:border-white/25 hover:text-white"
+                        : "bg-card/50 border-white/[0.08] hover:bg-white/[0.07] hover:border-white/25 text-white"
                     }`}
                   >
                     {/* Left: Chapter Number & Title */}
                     <div className="flex items-center gap-4 min-w-0 pr-4">
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                        isCurrentRead
-                          ? "bg-primary text-primary-foreground"
-                          : isRead
-                          ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                          : "bg-white/[0.06] text-white/70 group-hover:bg-primary/20 group-hover:text-primary transition-colors"
-                      }`}>
+                      <div
+                        style={
+                          isCurrentRead
+                            ? { background: accentGradient, color: ctaTextColor }
+                            : undefined
+                        }
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
+                          isCurrentRead
+                            ? ""
+                            : isRead
+                            ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                            : "bg-white/[0.06] text-white/75 group-hover:bg-white/[0.14] group-hover:text-white transition-colors"
+                        }`}
+                      >
                         {ch.chapterNumber}
                       </div>
 
                       <div className="flex flex-col min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className={`font-extrabold text-sm sm:text-base tracking-tight truncate group-hover:text-primary transition-colors ${
+                          <span className={`font-extrabold text-sm sm:text-base tracking-tight truncate transition-colors ${
                             isRead && !isCurrentRead ? "text-white/80" : ""
                           }`}>
                             {ch.title || `Chapter ${ch.chapterNumber}`}
                           </span>
                           {isCurrentRead ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase bg-primary/25 text-primary border border-primary/40">
+                            <span
+                              style={{
+                                background: withAlpha(accentRgb, 0.25),
+                                color: accent,
+                                borderColor: withAlpha(accentRgb, 0.45),
+                              }}
+                              className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase border"
+                            >
                               Current Read
                             </span>
                           ) : isRead ? (
@@ -747,7 +946,18 @@ export default function MangaDetailsClient({
                         <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                       </button>
 
-                      <div className="w-8 h-8 rounded-full bg-white/[0.04] group-hover:bg-primary group-hover:text-primary-foreground flex items-center justify-center text-white/40 transition-all">
+                      <div
+                        style={
+                          isCurrentRead
+                            ? { background: accentGradient, color: ctaTextColor }
+                            : undefined
+                        }
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+                          isCurrentRead
+                            ? ""
+                            : "bg-white/[0.06] text-white/50 group-hover:bg-white/20 group-hover:text-white"
+                        }`}
+                      >
                         <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                       </div>
                     </div>

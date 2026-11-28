@@ -276,10 +276,10 @@ export function CinemaPlayer({
     }
   }, []);
 
-  // VidRift's embed ships its own controls in the top-right corner, which would
-  // cover/hide the floating menu button, so the button renders on the left side
-  // when VidRift is the active source.
-  const menuOnLeft = activeServer.type === "vidrift";
+  // Vidy (Source 1) and VidRift ship controls in the top-right corner, which would
+  // cover/hide the floating menu button, so the button renders on the top-left
+  // when either is the active source.
+  const menuOnLeft = activeServer.type === "vidy" || activeServer.type === "vidrift";
 
   const broadcastFullscreenState = useCallback((state?: boolean) => {
     const doc = document as any;

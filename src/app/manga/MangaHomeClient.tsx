@@ -58,7 +58,7 @@ let globalMangaHomeCache: {
   trendingMangasPool: MangaItem[];
 } | null = null;
 
-const SESSION_MANGA_HOME_KEY = "sv_manga_home_cache_v8";
+const SESSION_MANGA_HOME_KEY = "sv_manga_home_cache_v9";
 
 function hasValidCover(item: MangaItem): boolean {
   return Boolean(item?.coverImage && !item.coverImage.includes("icon-512.png"));
@@ -75,7 +75,8 @@ function pickRandomizedSlice(pool: MangaItem[], count = 15, excludeIds?: Set<str
     seen.add(key);
     return true;
   });
-  return shuffleArray<MangaItem>(deduped).slice(0, count);
+  // Keep top mainstream hits in ranked order so Trending rows always surface real hits first
+  return deduped.slice(0, count);
 }
 
 function saveMangaHomeToSession(data: { trendingNowPool: MangaItem[]; trendingManhwasPool: MangaItem[]; trendingMangasPool: MangaItem[] }): void {

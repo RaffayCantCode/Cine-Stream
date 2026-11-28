@@ -83,16 +83,21 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
 
-    // Guarantee EmbedMaster is strictly Source 1 and VidBolt is strictly Source 2
+    // Guarantee Vidy is strictly Source 1, EmbedMaster is Source 2, and VidBolt is Source 3
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx > 0) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.unshift(vidy);
+    }
     const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx > 0) {
+    if (emIdx !== -1 && emIdx !== 1) {
       const [em] = ordered.splice(emIdx, 1);
-      ordered.unshift(em);
+      ordered.splice(1, 0, em);
     }
     const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
+    if (vidboltIdx !== -1 && vidboltIdx !== 2) {
       const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(1, 0, bolt);
+      ordered.splice(2, 0, bolt);
     }
 
     return ordered.map((s, index) => ({
@@ -109,10 +114,11 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("movie", movieId);
     return base[0] || {
-      url: `https://embedmaster.link/movie/${movieId}`,
+      url: `https://www.vidy.st/movie/${movieId}`,
       name: "Source 1",
-      type: "embedmaster",
+      type: "vidy",
       quality: "Best",
+      tag: "best",
     };
   });
 
@@ -223,12 +229,12 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   // Preconnect embed domains early for lightning-fast iframe startup
   useEffect(() => {
     const domains = [
+      "https://www.vidy.st",
       "https://embedmaster.link",
       "https://vidbolt.xyz",
-      "https://vidlink.pro",
-      "https://embed.vidrift.net",
-      "https://vidsrc.sh",
+      "https://vidfast.pro",
       "https://autoembed.co",
+      "https://vidsrc.sh",
     ];
     domains.forEach((href) => {
       if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
