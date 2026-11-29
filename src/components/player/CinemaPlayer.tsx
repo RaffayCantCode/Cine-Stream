@@ -168,8 +168,6 @@ export function CinemaPlayer({
   const [showServerMenu, setShowServerMenu] = useState(false);
   const [playerMode, setPlayerMode] = useState<"native" | "iframe">(isAnime ? "iframe" : "native");
   const [islandOpen, setIslandOpen] = useState(false);
-  const [showIdleHint, setShowIdleHint] = useState(true);
-  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const islandRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchAutoHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -258,34 +256,6 @@ export function CinemaPlayer({
   // Video state
   const [isPlaying, setIsPlaying] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-
-  // Detect browser F11 / OS fullscreen in addition to Fullscreen API
-  useEffect(() => {
-    const checkViewportFullscreen = () => {
-      if (typeof window === "undefined" || !window.screen) return;
-      const f11 =
-        Math.abs(window.innerHeight - window.screen.height) <= 4 &&
-        Math.abs(window.innerWidth - window.screen.width) <= 4;
-      setIsBrowserFullscreen(f11);
-    };
-    checkViewportFullscreen();
-    window.addEventListener("resize", checkViewportFullscreen);
-    return () => window.removeEventListener("resize", checkViewportFullscreen);
-  }, []);
-
-  // Briefly show the collapsed Source pill on initial mount / source switch in windowed mode,
-  // then fully unmount its visuals so GPU/DWM hardware video overlays never flash it when subtitles render.
-  useEffect(() => {
-    if (isFullscreen || isBrowserFullscreen) {
-      setShowIdleHint(false);
-      return;
-    }
-    setShowIdleHint(true);
-    const timer = setTimeout(() => {
-      setShowIdleHint(false);
-    }, 2200);
-    return () => clearTimeout(timer);
-  }, [activeServer.key, activeServer.name, metadata.season, metadata.episode, reloadKey, isFullscreen, isBrowserFullscreen]);
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
@@ -951,6 +921,27 @@ export function CinemaPlayer({
             : children}
         </div>
 
+        {/* ── DirectComposition MPO Fullscreen Letterbox Overlay Guard ──
+            Keeps a non-culled, imperceptible composited tile overlapping the centered video rect
+            so Windows Chromium never promotes letterboxed iframe video to a z_order=1 Fullscreen
+            Hardware Overlay plane (which covers top/bottom black bars and makes the top source
+            pill vanish whenever subtitles are not on screen). */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none"
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            width: "4px",
+            height: "4px",
+            transform: "translate3d(-50%, -50%, 0)",
+            willChange: "transform",
+            background: "radial-gradient(circle, rgba(128,128,128,0.02) 0%, rgba(128,128,128,0.01) 100%)",
+            zIndex: 20,
+          }}
+        />
+
         {/* ── Transparent Source Fullscreen Click Interceptor ──
             Positioned over the bottom-right corner where video players (Megaplay, Vidnest, Embedmaster, etc.)
             render their fullscreen button. Catches clicks with native user activation, triggering container
@@ -963,7 +954,7 @@ export function CinemaPlayer({
             e.stopPropagation();
             toggleFullscreen();
           }}
-          className="absolute bottom-0 right-0 w-12 h-12 sm:w-14 sm:h-14 z-30 cursor-pointer bg-transparent focus:outline-none touch-manipulation"
+          className="absolute bottom-0 right-0 w-12 h-12 sm:w-14 sm:h-14 z-30 cursor-pointer bg-transparent hover:bg-white/[0.04] active:bg-white/10 transition-colors focus:outline-none touch-manipulation"
         />
 
         {/* Reloading Source Floating Feedback */}
@@ -983,7 +974,7 @@ export function CinemaPlayer({
                 setShowUpNextPill(false);
                 onSelectEpisode(nextEpisodeInfo.season, nextEpisodeInfo.episode);
               }}
-              className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 active:scale-95 text-primary-foreground font-black text-xs sm:text-sm shadow-[0_12px_32px_rgba(0,0,0,0.85)] border border-white/25 backdrop-blur-xl cursor-pointer group transition-all"
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 active:scale-95 text-primary-foreground font-black text-xs sm:text-sm shadow-[0_12px_32px_rgba(0,0,0,0.85)] border border-white/25 cursor-pointer group transition-all"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>
@@ -1000,13 +991,10 @@ export function CinemaPlayer({
 
       {/* ── Top-Center Dynamic Island Control Pill ──
           Always centered at the top edge (never collides with top-left or top-right embed controls).
-          Hidden completely during fullscreen & active playback so DWM/MPO hardware video overlay
-          transitions (e.g. when subtitles appear/disappear) never flash the pill on screen.
-          Desktop: Hover top-center edge to expand smoothly, auto-collapses when pointer leaves.
-          Mobile/Touch: Tap top-center edge to expand, tap outside / X / or auto-hides after 4.5s. */}
+          Desktop: Hover to expand smoothly, auto-collapses when pointer leaves (with flicker-proof delay).
+          Mobile/Touch: Tap the notch to expand, tap outside / X / or auto-hides after 4.5s. */}
       {(() => {
         const isIslandExpanded = islandOpen || showServerMenu || showEpisodeCarousel;
-        const shouldShowCollapsedPill = !isFullscreen && !isBrowserFullscreen && showIdleHint;
         return (
           <div
             ref={islandRef}
@@ -1018,47 +1006,38 @@ export function CinemaPlayer({
                 scheduleIslandClose();
               }
             }}
-            className={`absolute top-0 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center pointer-events-auto select-none ${
-              isIslandExpanded ? "pt-2.5 pb-4 px-5" : shouldShowCollapsedPill ? "pt-1.5 pb-3 px-6" : "pt-0 pb-0 px-0"
+            style={{
+              transform: "translate3d(-50%, 0, 0)",
+              willChange: "transform",
+              backfaceVisibility: "hidden",
+              isolation: "isolate",
+            }}
+            className={`absolute top-0 left-1/2 z-50 flex flex-col items-center pointer-events-auto select-none ${
+              isIslandExpanded ? "pt-2.5 pb-4 px-5" : "pt-1.5 pb-3 px-6"
             }`}
           >
             {!isIslandExpanded ? (
-              shouldShowCollapsedPill ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    cancelIslandTimers();
-                    setIslandOpen(true);
-                    scheduleTouchAutoHide();
-                  }}
-                  aria-label="Open player controls"
-                  title="Player Controls (Hover or press M)"
-                  className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 shadow-[0_6px_24px_rgba(0,0,0,0.75)] active:scale-95 transition-opacity duration-300 cursor-pointer touch-manipulation"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" />
-                  <span className="text-[10px] font-extrabold tracking-wider uppercase text-white/90 whitespace-nowrap">
-                    {activeServer.name || "Source 1"}
-                  </span>
-                  <span className="w-4 h-[2.5px] rounded-full bg-white/40 group-hover:bg-white/80 transition-colors shrink-0" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    cancelIslandTimers();
-                    setIslandOpen(true);
-                    scheduleTouchAutoHide();
-                  }}
-                  aria-label="Open player controls"
-                  title="Player Controls (Hover top center or press M)"
-                  className="w-56 sm:w-72 h-8 bg-transparent border-0 shadow-none outline-none focus:outline-none cursor-pointer touch-manipulation"
-                />
-              )
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cancelIslandTimers();
+                  setIslandOpen(true);
+                  scheduleTouchAutoHide();
+                }}
+                aria-label="Open player controls"
+                title="Player Controls (Hover or press M)"
+                className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-zinc-950 hover:bg-zinc-900 border border-white/25 hover:border-white/40 shadow-[0_6px_24px_rgba(0,0,0,0.9)] opacity-100 active:scale-95 transition-colors duration-150 cursor-pointer touch-manipulation"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.95)] shrink-0" />
+                <span className="text-[10px] font-extrabold tracking-wider uppercase text-white whitespace-nowrap">
+                  {activeServer.name || "Source 1"}
+                </span>
+                <span className="w-4 h-[2.5px] rounded-full bg-white/55 group-hover:bg-white/90 transition-colors shrink-0" />
+              </button>
             ) : (
               <div
-                className="flex items-center gap-1 sm:gap-1.5 p-1.5 rounded-full bg-zinc-950/90 border border-white/15 backdrop-blur-2xl shadow-[0_18px_48px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 max-w-[calc(100vw-1rem)]"
+                className="flex items-center gap-1 sm:gap-1.5 p-1.5 rounded-full bg-zinc-950 border border-white/20 shadow-[0_18px_48px_rgba(0,0,0,0.9)] animate-in fade-in zoom-in-95 duration-150 max-w-[calc(100vw-1rem)]"
               >
                 {/* Back Button */}
                 <Link
