@@ -13,7 +13,7 @@ import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceTag, type SourceConfig
 import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
-import { markEpisodesWatchedUpTo } from "@/lib/user-settings";
+import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 
 interface Episode {
   id: number;
@@ -57,6 +57,12 @@ interface WatchTvClientProps {
 export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: WatchTvClientProps) {
   const router = useRouter();
   const { data: session } = useSession();
+
+  useEffect(() => {
+    if (getSiteSettings().designMode === "legacy") {
+      router.replace(`/tv/${showId}?season=${seasonNumber}&episode=${episodeNumber}&autoplay=1`);
+    }
+  }, [showId, seasonNumber, episodeNumber, router]);
 
   const [show, setShow] = useState<TvShow | null>(() => {
     if (typeof window !== "undefined") {

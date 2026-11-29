@@ -22,6 +22,9 @@ import { AmbientBackdropGlow } from "@/components/AmbientBackdropGlow";
 import { useTheme } from "@/context/ThemeContext";
 import { EndsAtBadge } from "@/components/EndsAtBadge";
 import { MediaSpecsCard } from "@/components/MediaSpecsCard";
+import { useSiteSettings } from "@/lib/user-settings";
+
+const VideoPlayer = dynamic(() => import("@/components/VideoPlayer").then((m) => m.VideoPlayer), { ssr: false });
 
 function MovieHeroTrailerButton() {
   const { playTrailer, hasTrailer } = useCinematicHero();
@@ -78,7 +81,29 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
     : (typeof window !== "undefined" && id ? peekCachedJson<Movie>(`/api/tmdb/movie/${id}`) : null);
   const [movie, setMovie] = useState<Movie | null>(initialMovie);
   const [isLoading, setIsLoading] = useState(!initialMovie && !initialHidden);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isTheaterMode, setIsTheaterMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("cinestream_movie_theater_mode") === "true";
+      } catch {}
+    }
+    return false;
+  });
   const [error, setError] = useState<string | null>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
+  const { settings: siteSettings } = useSiteSettings();
+  const isLegacy = siteSettings.designMode === "legacy";
+
+  const handleToggleTheater = () => {
+    setIsTheaterMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("cinestream_movie_theater_mode", String(next));
+      } catch {}
+      return next;
+    });
+  };
   const activeLogo = useMemo(() => {
     const logos = (movie as any)?.images?.logos;
     if (!logos || !Array.isArray(logos) || logos.length === 0) return null;
@@ -124,6 +149,8 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    setIsPlaying(false);
+    autoPlayHandledRef.current = false;
 
     const provided = initialData && Number(initialData.id) === id ? initialData : null;
     if (provided) {
@@ -206,16 +233,42 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
     const autoPlay = searchParams.get("autoplay") === "1";
     
     if (autoPlay) {
-      router.push(`/watch/movie/${id}`);
+      if (isLegacy) {
+        if (status === "authenticated") {
+          fetch("/api/watch-history", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mediaId: movie.id,
+              mediaType: "movie",
+              title: movie.title,
+              posterPath: movie.poster_path ?? null,
+              backdropPath: movie.backdrop_path ?? null,
+            }),
+          }).catch(() => {});
+        }
+        setIsPlaying(true);
+      } else {
+        router.push(`/watch/movie/${id}`);
+      }
     }
-  }, [movie, id, router, status]);
+  }, [movie, id, router, status, isLegacy]);
 
-  // Prefetch watch page route for instantaneous transition
+  // Prefetch watch page route for instantaneous transition in Modern mode
   useEffect(() => {
-    if (id) {
+    if (id && !isLegacy) {
       router.prefetch(`/watch/movie/${id}`);
     }
-  }, [id, router]);
+  }, [id, router, isLegacy]);
+
+  // Scroll smoothly to inline player when started in Legacy mode
+  useEffect(() => {
+    if (!isLegacy || !isPlaying) return;
+    const timer = setTimeout(() => {
+      playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isLegacy, isPlaying]);
 
   const handleWatch = async () => {
     if (status === "authenticated" && movie) {
@@ -251,6 +304,14 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
         localStorage.setItem("cinestream_cw_cache", JSON.stringify({ items: filtered.slice(0, 30) }));
         window.dispatchEvent(new Event("cinestream_watch_history_updated"));
       } catch {}
+    }
+
+    if (isLegacy) {
+      setIsPlaying(true);
+      setTimeout(() => {
+        playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
+      return;
     }
 
     router.push(`/watch/movie/${id}`);
@@ -476,6 +537,24 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
           />
           </div>
         </CinematicHero>
+
+      {isLegacy && isPlaying && (
+        <div
+          ref={playerRef}
+          className={`mx-auto mt-8 mb-4 transition-all duration-300 ${
+            isTheaterMode ? "w-full max-w-none px-2 sm:px-4 md:px-6" : "w-full px-4 sm:px-6 md:px-10 lg:px-12 xl:px-14"
+          }`}
+        >
+          <VideoPlayer
+            type="movie"
+            id={id}
+            title={movie.title}
+            startProgress={typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("t") || 0) : 0}
+            isTheaterMode={isTheaterMode}
+            onToggleTheater={handleToggleTheater}
+          />
+        </div>
+      )}
 
       <div className="w-full px-4 sm:px-6 md:px-10 lg:px-12 xl:px-14 mt-8 space-y-14">
         {(((movie.credits as any)?.cast && (movie.credits as any).cast.length > 0) || ((movie.credits as any)?.crew && (movie.credits as any).crew.length > 0)) && (

@@ -22,11 +22,12 @@ import {
   Hash,
   Check,
   ChevronDown,
+  PanelLeft,
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { useTheme } from "@/context/ThemeContext";
 import { THEMES, DEFAULT_THEME, getTheme, type ThemeDefinition } from "@/lib/themes";
-import { useSiteSettings, clearAllWatchedEpisodes } from "@/lib/user-settings";
+import { useSiteSettings, clearAllWatchedEpisodes, type DesignMode } from "@/lib/user-settings";
 import { usePageContentReady } from "@/lib/pageLoad";
 import { cn } from "@/lib/utils";
 import type { EpisodeViewMode } from "@/components/episodes/EpisodeViews";
@@ -321,6 +322,11 @@ export default function SettingsPage() {
     { value: "off", label: "Off" },
   ];
 
+  const designModeOptions: SegmentedOption<DesignMode>[] = [
+    { value: "modern", label: "Modern" },
+    { value: "legacy", label: "Legacy" },
+  ];
+
   return (
     <div
       className={cn(
@@ -448,6 +454,20 @@ export default function SettingsPage() {
           </div>
 
           <div className="mt-6 divide-y divide-white/[0.07]">
+            {/* Site Design Mode (Modern vs Legacy) */}
+            <SettingRow
+              icon={<PanelLeft className="w-4 h-4 text-white/75" />}
+              title="Design"
+              description="Choose between Modern (floating navigation & dedicated player page) and Legacy (classic left sidebar & inline media player on movie/show pages)."
+            >
+              <SegmentedPillToggle
+                ariaLabel="Site Design Mode"
+                value={settings.designMode}
+                options={designModeOptions}
+                onChange={(mode) => updateSettings({ designMode: mode })}
+              />
+            </SettingRow>
+
             {/* Theme Dropdown */}
             <SettingRow
               icon={<Palette className="w-4 h-4 text-white/75" />}

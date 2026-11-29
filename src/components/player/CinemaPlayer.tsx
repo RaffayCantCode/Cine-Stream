@@ -1027,13 +1027,13 @@ export function CinemaPlayer({
                 }}
                 aria-label="Open player controls"
                 title="Player Controls (Hover or press M)"
-                className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-zinc-950 hover:bg-zinc-900 border border-white/25 hover:border-white/40 shadow-[0_6px_24px_rgba(0,0,0,0.9)] opacity-100 active:scale-95 transition-colors duration-150 cursor-pointer touch-manipulation"
+                className="group flex items-center gap-1.5 h-6 px-3 rounded-full bg-black/30 hover:bg-zinc-950/90 border border-white/[0.07] hover:border-white/20 active:scale-95 transition-colors duration-200 cursor-pointer touch-manipulation"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.95)] shrink-0" />
-                <span className="text-[10px] font-extrabold tracking-wider uppercase text-white whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/45 group-hover:bg-emerald-400 transition-colors shrink-0" />
+                <span className="text-[9.5px] font-bold tracking-wider uppercase text-white/35 group-hover:text-white/90 transition-colors whitespace-nowrap">
                   {activeServer.name || "Source 1"}
                 </span>
-                <span className="w-4 h-[2.5px] rounded-full bg-white/55 group-hover:bg-white/90 transition-colors shrink-0" />
+                <span className="w-3.5 h-[2px] rounded-full bg-white/20 group-hover:bg-white/75 transition-colors shrink-0" />
               </button>
             ) : (
               <div

@@ -3,6 +3,7 @@
 import React, { Component, type ReactNode, useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import { Sidebar } from "@/components/Sidebar";
 import { AnimeCard } from "@/components/AnimeCard";
@@ -33,8 +34,10 @@ import {
 import type { SeasonInfo } from "@/lib/anime-fetch";
 import { useTheme } from "@/context/ThemeContext";
 import { AnimeSeasonSelector, type FranchiseNodeItem } from "@/components/AnimeSeasonSelector";
-import { Star, ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, Play, Film, CalendarDays, ListVideo, Radio, Clock, Tv, X, Building2, Sparkles, RotateCcw } from "lucide-react";
+import { Star, ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, Play, Film, CalendarDays, ListVideo, Radio, Clock, Tv, X, Building2, Sparkles, RotateCcw, CheckCircle2 } from "lucide-react";
 import { useSiteSettings, useWatchedEpisodes } from "@/lib/user-settings";
+
+const AnimePlayer = dynamic(() => import("@/components/AnimePlayer").then((m) => m.AnimePlayer), { ssr: false });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -875,7 +878,17 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   const [recsLoading, setRecsLoading] = useState(false);
   const [episodeSearchQuery, setEpisodeSearchQuery] = useState("");
   const [episodeSortOrder, setEpisodeSortOrder] = useState<"asc" | "desc">("asc");
+  const [isTheaterMode, setIsTheaterMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("cinestream_anime_theater_mode") === "true";
+      } catch {}
+    }
+    return false;
+  });
+  const playerRef = useRef<HTMLDivElement>(null);
   const { settings: siteSettings, updateSettings: updateSiteSettings } = useSiteSettings();
+  const isLegacy = siteSettings.designMode === "legacy";
   const episodeView: EpisodeViewMode = siteSettings.animeEpisodeViewMode;
   const activeSeasonWatchedId = String(currentSeasonId || anime?.id || id);
   const {
@@ -2064,16 +2077,33 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     const seasonIdParam = urlParams.get("seasonId") || "";
     const autoPlay = urlParams.get("autoplay") === "1";
 
-    if (episodeParam > 0) {
-      const target = episodes.find(ep => (seasonIdParam ? ep.seasonId === seasonIdParam : true) && ep.episodeNum === episodeParam);
-      if (target && (!selectedEp || selectedEp.episodeNum === 1)) {
-        setSelectedEp(target);
+    if (episodeParam > 0 || autoPlay) {
+      const target =
+        (episodeParam > 0
+          ? episodes.find((ep) => (seasonIdParam ? ep.seasonId === seasonIdParam : true) && ep.episodeNum === episodeParam)
+          : null) ||
+        episodes.find((ep) => ep.isReleased !== false) ||
+        episodes[0];
+      if (target) {
+        if (!selectedEp || selectedEp.episodeNum === 1 || episodeParam > 0) {
+          setSelectedEp(target);
+        }
         if (autoPlay) {
-          router.push(`/watch/anime/${target.seasonId || currentSeasonId || anime?.id || id}/${target.episodeNum}`);
+          if (isLegacy) {
+            setPlayingSeason(currentSeasonNumber);
+            setPlayingEpisode(target.episodeNum);
+            setHasActiveProgress(true);
+            setIsPlaying(true);
+            setTimeout(() => {
+              playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 120);
+          } else {
+            router.push(`/watch/anime/${target.seasonId || currentSeasonId || anime?.id || id}/${target.episodeNum}`);
+          }
         }
       }
     }
-  }, [episodes, id]);
+  }, [episodes, id, isLegacy]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleSeasonClick = useCallback((season: SeasonInfo | FranchiseNodeItem) => {
@@ -2139,8 +2169,65 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         }));
       }
     } catch {}
+
+    if (isLegacy) {
+      const numericMediaId = parseInt(String(anime?.id || id).replace(/\D/g, ""), 10) || 0;
+      if (numericMediaId > 0) {
+        try {
+          const saved = localStorage.getItem("cinestream_cw_cache");
+          const parsed = saved ? JSON.parse(saved) : { items: [] };
+          const items: any[] = Array.isArray(parsed.items) ? parsed.items : [];
+          const updatedItem = {
+            id: numericMediaId,
+            mediaId: numericMediaId,
+            mediaType: "anime",
+            title: displayTitle || anime?.name || "Anime",
+            posterPath: displayPoster || anime?.poster || null,
+            season: currentSeasonNumber,
+            episode: ep.episodeNum,
+            episodeName: ep.title || `Episode ${ep.episodeNum}`,
+            watchedAt: new Date().toISOString(),
+          };
+          const filtered = items.filter((it) => !(String(it.mediaId) === String(numericMediaId) && it.mediaType === "anime"));
+          filtered.unshift(updatedItem);
+          localStorage.setItem("cinestream_cw_cache", JSON.stringify({ items: filtered.slice(0, 30) }));
+          window.dispatchEvent(new Event("cinestream_watch_history_updated"));
+        } catch {}
+
+        if (status === "authenticated") {
+          fetch("/api/watch-history", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mediaId: numericMediaId,
+              mediaType: "anime",
+              title: displayTitle || anime?.name || "Anime",
+              posterPath: displayPoster || anime?.poster || null,
+              season: currentSeasonNumber,
+              episode: ep.episodeNum,
+              episodeName: ep.title || `Episode ${ep.episodeNum}`,
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("episode", String(ep.episodeNum));
+          window.history.replaceState({}, "", url.toString());
+        } catch {}
+      }
+
+      setIsPlaying(true);
+      setTimeout(() => {
+        playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
+      return;
+    }
+
     router.push(`/watch/anime/${target}/${ep.episodeNum}${seasonQuery}`);
-  }, [anime, currentSeasonId, currentSeasonNumber, displayTitle, id, markWatchedUpTo, router, siteSettings.autoMarkPreviousWatched]);
+  }, [anime, currentSeasonId, currentSeasonNumber, displayPoster, displayTitle, id, isLegacy, markWatchedUpTo, router, siteSettings.autoMarkPreviousWatched, status]);
 
   // ── Episode list conversion ───────────────────────────────────────────────
   const episodeToItem = useCallback((ep: Episode): EpisodeItem => {
@@ -2595,7 +2682,150 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                 </div>
 
               {episodeNotice && (
-                <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-200">{episodeNotice}</div>
+                <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-200">{episodeNotice}</div>
+              )}
+
+              {/* Legacy Inline Anime Player */}
+              {isLegacy && isPlaying && selectedEp && (
+                <div
+                  ref={playerRef}
+                  className={`mt-8 select-none ${
+                    isTheaterMode ? "space-y-6" : "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start"
+                  }`}
+                >
+                  <div className="w-full min-w-0">
+                    <AnimePlayer
+                      key={`${currentSeasonId}-${selectedEp.episodeNum}-${selectedEp.episodeId || "ep"}`}
+                      animeId={String(currentSeason?.id || currentSeasonId || anime.id || id)}
+                      malId={String((currentSeasonInfo as any)?.idMal || currentSeason?.idMal || anime.idMal || "") || null}
+                      animeTitle={displayTitle || anime.name}
+                      episode={selectedEp.episodeNum}
+                      rootAnimeId={(() => {
+                        const rootS = seasons[0];
+                        const rId = rootS?.id || anime?.id;
+                        if (!rId || String(rId).startsWith("kitsu-")) {
+                          if (anime?.id && /^\d+$/.test(String(anime.id))) return String(anime.id);
+                          if (anime?.idMal) return `mal-${anime.idMal}`;
+                          return String(anime?.id || rId || "");
+                        }
+                        return String(rId);
+                      })()}
+                      rootMalId={seasons[0]?.idMal ? String(seasons[0].idMal) : (anime?.idMal ? String(anime.idMal) : null)}
+                      episodeOffset={(currentSeason as any)?.episodeOffset || (currentSeasonInfo as any)?.episodeOffset || 0}
+                      tmdbId={(currentSeason as any)?.tmdbId || (currentSeasonInfo as any)?.tmdbId || (anime as any)?.tmdbId || null}
+                      tmdbSeason={(currentSeason as any)?.tmdbSeasonNumber || (currentSeasonInfo as any)?.tmdbSeasonNumber || currentSeasonNumber || null}
+                      isMovie={isMovieFormat}
+                      startProgress={typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("t") || 0) : 0}
+                      onAutoNext={() => {
+                        if (!siteSettings.autoNextEpisode) return;
+                        const curIdx = dedupedCurrentEps.findIndex((e) => e.episodeNum === selectedEp.episodeNum);
+                        if (curIdx >= 0 && curIdx < dedupedCurrentEps.length - 1) {
+                          const nxt = dedupedCurrentEps[curIdx + 1];
+                          if (nxt && nxt.isReleased !== false) handleWatchEpisode(nxt);
+                        }
+                      }}
+                      isTheaterMode={isTheaterMode}
+                      onToggleTheater={() => {
+                        setIsTheaterMode((prev) => {
+                          const next = !prev;
+                          try {
+                            localStorage.setItem("cinestream_anime_theater_mode", String(next));
+                          } catch {}
+                          return next;
+                        });
+                      }}
+                    />
+
+                    {(() => {
+                      const curIdx = dedupedCurrentEps.findIndex((e) => e.episodeNum === selectedEp.episodeNum);
+                      const prevEpItem = curIdx > 0 ? dedupedCurrentEps[curIdx - 1] : null;
+                      const nextEpItem = curIdx >= 0 && curIdx < dedupedCurrentEps.length - 1 ? dedupedCurrentEps[curIdx + 1] : null;
+                      return (
+                        <div className="mt-4 flex items-center justify-between gap-4 flex-wrap">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {isSingleItem ? (
+                              <span className="text-base sm:text-lg font-black text-white truncate">
+                                {selectedEp.title || displayTitle || anime?.name}
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-base sm:text-lg font-black text-white shrink-0">
+                                  Episode {selectedEp.episodeNum}
+                                </span>
+                                {selectedEp.title && (
+                                  <span className="text-sm text-white/50 truncate">— {selectedEp.title}</span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => prevEpItem && prevEpItem.isReleased !== false && handleWatchEpisode(prevEpItem)}
+                              disabled={!prevEpItem || prevEpItem.isReleased === false}
+                              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-30 text-white/70 hover:text-white text-xs font-bold transition-all cursor-pointer"
+                            >
+                              <ChevronLeft className="w-4 h-4" /> Prev
+                            </button>
+                            {dedupedCurrentEps.length > 0 && (
+                              <span className="text-xs sm:text-sm text-white/40 px-2 font-medium">
+                                {Math.max(curIdx + 1, 1)} / {dedupedCurrentEps.length}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => nextEpItem && nextEpItem.isReleased !== false && handleWatchEpisode(nextEpItem)}
+                              disabled={!nextEpItem || nextEpItem.isReleased === false}
+                              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary hover:bg-primary/85 disabled:opacity-30 text-primary-foreground text-xs font-bold transition-all shadow-lg cursor-pointer"
+                            >
+                              Next <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <aside
+                    className={`w-full shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden flex flex-col ${
+                      isTheaterMode ? "max-h-[380px]" : "xl:w-[340px] max-h-[60vh] xl:max-h-[70vh]"
+                    }`}
+                  >
+                    <div className="p-4 border-b border-white/[0.06] bg-white/[0.01] flex items-center justify-between">
+                      <div className="text-sm font-bold text-white">Episode Queue</div>
+                      <span className="text-xs font-normal text-white/40">{dedupedCurrentEps.length} eps</span>
+                    </div>
+                    <div
+                      className={`flex-1 overflow-y-auto p-2 custom-scrollbar ${
+                        isTheaterMode ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2" : "space-y-1"
+                      }`}
+                    >
+                      {dedupedCurrentEps.map((ep) => {
+                        const isActiveEp = selectedEp.episodeNum === ep.episodeNum;
+                        const isUnreleased = ep.isReleased === false;
+                        return (
+                          <button
+                            key={`anime-queue-${ep.episodeNum}`}
+                            type="button"
+                            onClick={() => handleWatchEpisode(ep)}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-center gap-3 cursor-pointer ${
+                              isActiveEp
+                                ? "bg-primary text-primary-foreground font-bold shadow-md"
+                                : isUnreleased
+                                ? "bg-white/[0.025] text-white/30 hover:bg-amber-400/10 hover:text-amber-200 border border-amber-400/10"
+                                : "bg-white/[0.04] text-white/55 hover:bg-white/[0.08] hover:text-white"
+                            }`}
+                          >
+                            <span className="text-sm font-black w-10 shrink-0">E{ep.episodeNum}</span>
+                            <span className="text-xs truncate flex-1 line-clamp-1">
+                              {ep.title || `Episode ${ep.episodeNum}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </aside>
+                </div>
               )}
 
               {/* Episodes Section */}

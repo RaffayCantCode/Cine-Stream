@@ -14,6 +14,8 @@ import { CinematicHero, useCinematicHero } from "@/components/CinematicHero";
 import { AmbientBackdropGlow } from "@/components/AmbientBackdropGlow";
 import { MediaDetailLoadingShell } from "@/components/MediaDetailLoadingShell";
 
+const VideoPlayer = dynamic(() => import("@/components/VideoPlayer").then((m) => m.VideoPlayer), { ssr: false });
+
 function TvHeroTrailerButton() {
   const { playTrailer, hasTrailer } = useCinematicHero();
   if (!hasTrailer) return null;
@@ -162,8 +164,31 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
   const [episodeNotice, setEpisodeNotice] = useState<string | null>(null);
   const [episodeSearchQuery, setEpisodeSearchQuery] = useState("");
   const [episodeSortOrder, setEpisodeSortOrder] = useState<"asc" | "desc">("asc");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isTheaterMode, setIsTheaterMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("cinestream_tv_theater_mode") === "true";
+      } catch {}
+    }
+    return false;
+  });
+  const playerRef = useRef<HTMLDivElement>(null);
+  const queueRef = useRef<HTMLDivElement>(null);
+  const selectedEpRef = useRef<HTMLButtonElement>(null);
   const { settings: siteSettings, updateSettings: updateSiteSettings } = useSiteSettings();
+  const isLegacy = siteSettings.designMode === "legacy";
   const tvViewMode = siteSettings.tvEpisodeViewMode;
+
+  const handleToggleTheater = () => {
+    setIsTheaterMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("cinestream_tv_theater_mode", String(next));
+      } catch {}
+      return next;
+    });
+  };
   const {
     watchedSet,
     hasWatchedAny,
@@ -251,6 +276,8 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
     seasonCacheRef.current.clear();
+    setIsPlaying(false);
+    autoPlayHandledRef.current = false;
   }, [id]);
 
   useEffect(() => {
@@ -519,16 +546,37 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
           }),
         }).catch(() => {});
       }
-      router.push(`/watch/tv/${id}/${targetSeason}/${targetEpisode}`);
+      if (isLegacy) {
+        setIsPlaying(true);
+      } else {
+        router.push(`/watch/tv/${id}/${targetSeason}/${targetEpisode}`);
+      }
     }
-  }, [show, id, router, status]);
+  }, [show, id, router, status, isLegacy]);
 
-  // Prefetch watch route for instant page transition
+  // Prefetch watch route for instant page transition in Modern mode
   useEffect(() => {
-    if (id) {
+    if (id && !isLegacy) {
       router.prefetch(`/watch/tv/${id}/${playingSeason || 1}/${playingEpisode || 1}`);
     }
-  }, [id, playingSeason, playingEpisode, router]);
+  }, [id, playingSeason, playingEpisode, router, isLegacy]);
+
+  // Scroll to inline player & active episode queue item in Legacy mode
+  useEffect(() => {
+    if (!isLegacy || !isPlaying) return;
+    const timer = setTimeout(() => {
+      playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isLegacy, isPlaying]);
+
+  useEffect(() => {
+    if (!isLegacy || !isPlaying || seasonLoading || !selectedEpRef.current || playingSeason !== selectedSeason) return;
+    const timer = setTimeout(() => {
+      selectedEpRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [isLegacy, playingEpisode, playingSeason, selectedSeason, isPlaying, seasonLoading, seasonData?.episodes?.length]);
 
   // Persist state
   useEffect(() => {
@@ -647,6 +695,22 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
       }
     }
 
+    if (isLegacy) {
+      if (typeof window !== "undefined") {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("season", season.toString());
+          url.searchParams.set("episode", episodeNumber.toString());
+          window.history.replaceState({}, "", url.toString());
+        } catch {}
+      }
+      setIsPlaying(true);
+      setTimeout(() => {
+        playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
+      return;
+    }
+
     router.push(`/watch/tv/${id}/${season}/${episodeNumber}`);
   };
 
@@ -689,6 +753,24 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
   const score = show.vote_average ?? 0;
   const scoreColor =
     score >= 7.5 ? "text-emerald-400" : score >= 5 ? "text-amber-400" : "text-red-400";
+  const isPlayingSeasonLoaded = playingSeason === selectedSeason;
+  const currentEpisode = isPlayingSeasonLoaded ? seasonData?.episodes?.find((ep) => ep.episode_number === playingEpisode) : null;
+  const nextEpisode = isPlayingSeasonLoaded
+    ? seasonData?.episodes?.find((ep) => ep.episode_number === playingEpisode + 1 && !isUpcomingEpisode(ep))
+    : null;
+
+  const handleAutoPlayNext = () => {
+    if (!siteSettings.autoNextEpisode) return;
+    if (playingSeason === selectedSeason && seasonData?.episodes) {
+      const next = seasonData.episodes.find((ep) => ep.episode_number === playingEpisode + 1);
+      if (next && !isUpcomingEpisode(next)) {
+        handleWatchEpisode(playingSeason, next.episode_number, next.name);
+        return;
+      }
+    } else if (playingSeason !== selectedSeason) {
+      handleWatchEpisode(playingSeason, playingEpisode + 1);
+    }
+  };
   const upcomingThisWeek = seasonData?.episodes
     ?.filter((episode) => isUpcomingEpisode(episode) && isWithinUpcomingDays(episode.air_date, 7))
     ?.sort((a, b) => new Date(a.air_date || "").getTime() - new Date(b.air_date || "").getTime())?.[0] || null;
@@ -940,6 +1022,102 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
           <span className="w-fit rounded-full border border-sky-300/25 bg-sky-300/10 px-3 py-1 text-[10px] font-black uppercase tracking-wide text-sky-200">
             Weekly release
           </span>
+        </div>
+      )}
+      {isLegacy && isPlaying && (
+        <div
+          ref={playerRef}
+          className={`select-none ${
+            isTheaterMode ? "space-y-6" : "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start"
+          }`}
+        >
+          <div className="w-full min-w-0">
+            <VideoPlayer
+              type="tv"
+              id={id}
+              season={playingSeason}
+              episode={playingEpisode}
+              title={`${show.name} - S${playingSeason}E${playingEpisode}`}
+              startProgress={typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("t") || 0) : 0}
+              onEpisodeChange={(s, e) => handleWatchEpisode(s, e)}
+              onVideoEnd={handleAutoPlayNext}
+              isTheaterMode={isTheaterMode}
+              onToggleTheater={handleToggleTheater}
+            />
+            <div className="mt-3 flex items-center justify-between gap-4 flex-wrap">
+              <div className="text-sm text-white/60">
+                <span className="font-bold text-white">Now Playing: </span>
+                S{playingSeason}E{playingEpisode}
+                {currentEpisode?.name ? ` - ${currentEpisode.name}` : ""}
+              </div>
+              {nextEpisode && (
+                <button
+                  type="button"
+                  onClick={() => handleWatchEpisode(playingSeason, nextEpisode.episode_number, nextEpisode.name)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:bg-primary/85 transition cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Play Next: E{nextEpisode.episode_number}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <aside
+            className={`w-full shrink-0 rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden flex flex-col ${
+              isTheaterMode ? "max-h-[380px]" : "xl:w-[340px] max-h-[60vh] xl:max-h-[70vh]"
+            }`}
+          >
+            <div className="p-4 border-b border-white/[0.06] bg-white/[0.01] flex items-center justify-between">
+              <div className="text-sm font-bold text-white flex items-center gap-2">
+                <span>Episode Queue</span>
+                {isTheaterMode && <span className="text-xs font-normal text-white/30">(Theater View)</span>}
+              </div>
+              <span className="text-xs font-normal text-white/40">Season {selectedSeason}</span>
+            </div>
+            <div
+              ref={queueRef}
+              className={`flex-1 overflow-y-auto p-2 custom-scrollbar ${
+                isTheaterMode ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2" : "space-y-1"
+              }`}
+            >
+              {seasonLoading ? (
+                <div className="col-span-full flex items-center justify-center py-8 text-white/30 text-xs">Loading episodes...</div>
+              ) : !seasonData?.episodes?.length ? (
+                <div className="col-span-full flex items-center justify-center py-8 text-white/30 text-xs">No episodes found</div>
+              ) : (
+                seasonData.episodes.map((episode) => {
+                  const isWatching = playingSeason === selectedSeason && playingEpisode === episode.episode_number;
+                  const isUpcoming = isUpcomingEpisode(episode);
+                  return (
+                    <button
+                      key={`queue-${episode.id}`}
+                      type="button"
+                      ref={isWatching ? selectedEpRef : undefined}
+                      onClick={() => handleWatchEpisode(selectedSeason, episode.episode_number, episode.name)}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-center gap-3 cursor-pointer ${
+                        isWatching
+                          ? "bg-gradient-to-r from-[#111844] to-[#7288AE] text-white shadow-lg shadow-[#4B5694]/20"
+                          : isUpcoming
+                          ? "bg-white/[0.025] text-white/30 hover:bg-amber-400/10 hover:text-amber-200 border border-amber-400/10"
+                          : "bg-white/[0.04] text-white/50 hover:bg-white/[0.08] hover:text-white"
+                      }`}
+                    >
+                      <span className={`text-sm font-black w-10 shrink-0 ${isWatching ? "text-white" : ""}`}>
+                        E{episode.episode_number}
+                      </span>
+                      <span className="text-xs truncate flex-1 line-clamp-1">{episode.name}</span>
+                      {isUpcoming && (
+                        <span className="text-[9px] text-sky-300 font-extrabold uppercase bg-sky-300/10 border border-sky-300/20 px-1.5 py-0.5 rounded shrink-0">
+                          Upcoming
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
         </div>
       )}
         <section id="tv-episodes-section">

@@ -9,13 +9,16 @@ import { z } from "zod";
 import { isThemeId, ThemeId, DEFAULT_THEME } from "@/lib/themes";
 
 const episodeModeEnum = z.enum(["list", "grid", "numbers"]);
+const designModeEnum = z.enum(["modern", "legacy"]);
 
 const settingsSchema = z.object({
+  designMode: designModeEnum.optional(),
   episodeViewMode: episodeModeEnum.optional(),
   tvEpisodeViewMode: episodeModeEnum.optional(),
   animeEpisodeViewMode: episodeModeEnum.optional(),
   autoNextEpisode: z.boolean().optional(),
   autoMarkPreviousWatched: z.boolean().optional(),
+  spoilerFreeMode: z.boolean().optional(),
 });
 
 const preferencesPatchSchema = z.object({
@@ -26,11 +29,13 @@ const preferencesPatchSchema = z.object({
 interface StoredUserPreferences {
   theme: ThemeId;
   settings: {
+    designMode: "modern" | "legacy";
     episodeViewMode: "list" | "grid" | "numbers";
     tvEpisodeViewMode: "list" | "grid" | "numbers";
     animeEpisodeViewMode: "list" | "grid" | "numbers";
     autoNextEpisode: boolean;
     autoMarkPreviousWatched: boolean;
+    spoilerFreeMode: boolean;
   } | null;
   updatedAt: number;
   hasSavedPreferences: boolean;
@@ -56,9 +61,12 @@ function parseStoredPreferences(raw: string | null | undefined): StoredUserPrefe
       if (rawSettings && typeof rawSettings === "object") {
         const validMode = (m: unknown): "list" | "grid" | "numbers" =>
           m === "list" || m === "grid" || m === "numbers" ? m : "grid";
+        const validDesign = (d: unknown): "modern" | "legacy" =>
+          d === "legacy" ? "legacy" : "modern";
         const tvMode = validMode(rawSettings.tvEpisodeViewMode ?? rawSettings.episodeViewMode);
         const animeMode = validMode(rawSettings.animeEpisodeViewMode ?? rawSettings.episodeViewMode);
         settings = {
+          designMode: validDesign(rawSettings.designMode),
           episodeViewMode: tvMode,
           tvEpisodeViewMode: tvMode,
           animeEpisodeViewMode: animeMode,
@@ -68,6 +76,8 @@ function parseStoredPreferences(raw: string | null | undefined): StoredUserPrefe
             typeof rawSettings.autoMarkPreviousWatched === "boolean"
               ? rawSettings.autoMarkPreviousWatched
               : true,
+          spoilerFreeMode:
+            typeof rawSettings.spoilerFreeMode === "boolean" ? rawSettings.spoilerFreeMode : false,
         };
       }
       return {
@@ -155,11 +165,13 @@ export async function PATCH(request: Request) {
         : currentPrefs.theme;
 
     const baseSettings = currentPrefs.settings ?? {
+      designMode: "modern" as const,
       episodeViewMode: "grid" as const,
       tvEpisodeViewMode: "grid" as const,
       animeEpisodeViewMode: "grid" as const,
       autoNextEpisode: true,
       autoMarkPreviousWatched: true,
+      spoilerFreeMode: false,
     };
 
     const incomingSettings = parsed.data.settings;
@@ -172,6 +184,7 @@ export async function PATCH(request: Request) {
 
     const nextSettings = incomingSettings
       ? {
+          designMode: incomingSettings.designMode ?? baseSettings.designMode,
           episodeViewMode: nextTvMode,
           tvEpisodeViewMode: nextTvMode,
           animeEpisodeViewMode: nextAnimeMode,
@@ -179,6 +192,8 @@ export async function PATCH(request: Request) {
             incomingSettings.autoNextEpisode ?? baseSettings.autoNextEpisode,
           autoMarkPreviousWatched:
             incomingSettings.autoMarkPreviousWatched ?? baseSettings.autoMarkPreviousWatched,
+          spoilerFreeMode:
+            incomingSettings.spoilerFreeMode ?? baseSettings.spoilerFreeMode,
         }
       : currentPrefs.settings;
 

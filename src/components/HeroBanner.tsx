@@ -6,6 +6,7 @@ import { Play, Info, Star, Calendar, Sparkles } from "lucide-react";
 import { isTmdbAnime, cn } from "@/lib/utils";
 import { WatchlistButton } from "@/components/WatchlistButton";
 import { useTheme } from "@/context/ThemeContext";
+import { useSiteSettings } from "@/lib/user-settings";
 
 interface MediaItem {
   id: number | string;
@@ -263,15 +264,28 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
     }
   }
 
-  // Direct watch link
+  // Direct watch link (routes to inline detail player in Legacy mode, or dedicated /watch page in Modern mode)
+  const { settings: siteSettings } = useSiteSettings();
+  const isLegacy = siteSettings.designMode === "legacy";
   let watchLink = link;
-  if (anilistId || item.media_type === "anime") {
-    const animeId = anilistId || item.id;
-    watchLink = `/watch/anime/${animeId}/1`;
-  } else if (isTv) {
-    watchLink = `/watch/tv/${item.id}/1/1`;
+  if (isLegacy) {
+    if (anilistId || item.media_type === "anime") {
+      const animeId = anilistId || item.id;
+      watchLink = `/anime/${animeId}?autoplay=1`;
+    } else if (isTv) {
+      watchLink = `/tv/${item.id}?autoplay=1`;
+    } else {
+      watchLink = `/movie/${item.id}?autoplay=1`;
+    }
   } else {
-    watchLink = `/watch/movie/${item.id}`;
+    if (anilistId || item.media_type === "anime") {
+      const animeId = anilistId || item.id;
+      watchLink = `/watch/anime/${animeId}/1`;
+    } else if (isTv) {
+      watchLink = `/watch/tv/${item.id}/1/1`;
+    } else {
+      watchLink = `/watch/movie/${item.id}`;
+    }
   }
 
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);

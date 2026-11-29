@@ -7,6 +7,7 @@ import useSWR, { mutate } from "swr";
 import useEmblaCarousel from "embla-carousel-react";
 import { useEffect, useState, useRef, memo, useCallback } from "react";
 import { ANIME_API_VERSION } from "@/lib/anime-cache";
+import { getSiteSettings } from "@/lib/user-settings";
 
 const ContinueWatchingPoster = memo(function ContinueWatchingPoster({
   posterPath,
@@ -460,16 +461,26 @@ export function ContinueWatching({ filterType = "all" }: ContinueWatchingProps =
   };
 
   const handlePlay = (item: WatchHistoryItem) => {
+    const isLegacy = getSiteSettings().designMode === "legacy";
     if (item.mediaType === "movie") {
-      router.push(`/watch/movie/${item.mediaId}`);
+      router.push(isLegacy ? `/movie/${item.mediaId}?autoplay=1` : `/watch/movie/${item.mediaId}`);
     } else if (item.mediaType === "anime") {
       const episode = item.episode ?? 1;
-      const seasonQuery = item.season && item.season > 1 ? `?season=${item.season}` : "";
-      router.push(`/watch/anime/${item.mediaId}/${episode}${seasonQuery}`);
+      if (isLegacy) {
+        const seasonPart = item.season && item.season > 1 ? `&season=${item.season}` : "";
+        router.push(`/anime/${item.mediaId}?episode=${episode}${seasonPart}&autoplay=1`);
+      } else {
+        const seasonQuery = item.season && item.season > 1 ? `?season=${item.season}` : "";
+        router.push(`/watch/anime/${item.mediaId}/${episode}${seasonQuery}`);
+      }
     } else {
       const season = item.season ?? 1;
       const episode = item.episode ?? 1;
-      router.push(`/watch/tv/${item.mediaId}/${season}/${episode}`);
+      router.push(
+        isLegacy
+          ? `/tv/${item.mediaId}?season=${season}&episode=${episode}&autoplay=1`
+          : `/watch/tv/${item.mediaId}/${season}/${episode}`
+      );
     }
   };
 

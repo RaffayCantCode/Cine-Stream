@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { CinemaPlayer, type CinemaPlayerMetadata } from "@/components/player/CinemaPlayer";
 import { ServerOption } from "@/components/player/ServerSelectorModal";
@@ -10,6 +11,7 @@ import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceTag, type SourceConfig
 import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
+import { getSiteSettings } from "@/lib/user-settings";
 
 interface Movie {
   id: number;
@@ -25,7 +27,14 @@ interface Movie {
 }
 
 export default function WatchMovieClient({ movieId }: { movieId: number }) {
+  const router = useRouter();
   const { data: session } = useSession();
+
+  useEffect(() => {
+    if (getSiteSettings().designMode === "legacy") {
+      router.replace(`/movie/${movieId}?autoplay=1`);
+    }
+  }, [movieId, router]);
   const [movie, setMovie] = useState<Movie | null>(() => {
     if (typeof window !== "undefined") {
       try {

@@ -12,7 +12,7 @@ import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { usePageContentReady, declarePageReady } from "@/lib/pageLoad";
 import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceConfigEntry, type SourceTag, type SourceCategory } from "@/lib/streaming-config";
 import type { SeasonInfo } from "@/lib/anime-fetch";
-import { markEpisodesWatchedUpTo } from "@/lib/user-settings";
+import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
 
 function buildAnimeIframeUrl(
@@ -44,8 +44,8 @@ function buildAnimeIframeUrl(
     case "embedmaster":
       if (tmdbId) {
         return isMovie
-          ? `https://embedmaster.link/movie/${tmdbId}`
-          : `https://embedmaster.link/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
+          ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${tmdbId}`
+          : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
       }
       return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub` : "";
     case "animepahe":
@@ -109,6 +109,15 @@ const DEFAULT_ANIME_SERVERS: ServerOption[] = [
 export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeClientProps) {
   const router = useRouter();
   const { data: session } = useSession();
+
+  useEffect(() => {
+    if (getSiteSettings().designMode === "legacy") {
+      const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const sParam = search?.get("season");
+      const seasonSuffix = sParam ? `&season=${encodeURIComponent(sParam)}` : "";
+      router.replace(`/anime/${animeId}?episode=${episodeNumber}${seasonSuffix}&autoplay=1`);
+    }
+  }, [animeId, episodeNumber, router]);
 
   const [anime, setAnime] = useState<AnimeInfo | null>(() => {
     if (typeof window !== "undefined") {

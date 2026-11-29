@@ -67,19 +67,39 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
 
   const sources = useMemo(() => {
     const base = getStreamingSources(type, id, season, episode, initialProgressRef.current);
-    if (!sourceConfig) return base;
+    if (!sourceConfig || sourceConfig.length === 0) {
+      return base.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
+    }
     const byType = new Map(base.map((s) => [s.type, s]));
     const ordered: StreamingSource[] = [];
-    sourceConfig.forEach((entry, index) => {
-      const src = byType.get(entry.key);
-      if (src) {
-        ordered.push({ ...src, name: `Source ${index + 1}`, tag: entry.tag });
+    sourceConfig.forEach((entry) => {
+      const key = entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr" ? "vidbolt" : entry.key;
+      const src = byType.get(key);
+      if (src && !ordered.some((o) => o.type === src.type)) {
+        ordered.push({ ...src, tag: entry.tag });
       }
     });
     base.forEach((s) => {
-      if (!ordered.find((o) => o.type === s.type)) ordered.push(s);
+      if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
-    return ordered;
+
+    const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
+    if (emIdx > 0) {
+      const [em] = ordered.splice(emIdx, 1);
+      ordered.unshift(em);
+    }
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 1) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.splice(1, 0, vidy);
+    }
+    const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
+    if (vidboltIdx !== -1 && vidboltIdx !== 2) {
+      const [bolt] = ordered.splice(vidboltIdx, 1);
+      ordered.splice(2, 0, bolt);
+    }
+
+    return ordered.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
   }, [type, id, season, episode, sourceConfig]);
   const sourcePrefKey = getSourcePrefKey(type, id, userId);
   const globalPrefKey = `sv_src_global_${userId}_${type}`;
@@ -151,11 +171,11 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
   useEffect(() => {
     const domains = [
       "https://embedmaster.link",
+      "https://www.vidy.st",
       "https://vidbolt.xyz",
-      "https://vidlink.pro",
-      "https://embed.vidrift.net",
-      "https://vidsrc.sh",
+      "https://vidfast.pro",
       "https://autoembed.co",
+      "https://vidsrc.sh",
     ];
     const links: HTMLLinkElement[] = [];
     domains.forEach(href => {
@@ -189,6 +209,21 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
       if (!event.data) return;
       if (isLoadingRef.current) return; // Ignore messages from the old page while the new page is loading
       
+      // Handle EmbedMaster ended events
+      let parsedMsg = event.data;
+      if (typeof parsedMsg === "string") {
+        try {
+          parsedMsg = JSON.parse(parsedMsg);
+        } catch {}
+      }
+      if (parsedMsg && parsedMsg.source === "embedmaster_player" && parsedMsg.event === "ended") {
+        if (onVideoEnd && !autoPlayTriggeredRef.current) {
+          autoPlayTriggeredRef.current = true;
+          onVideoEnd();
+        }
+        return;
+      }
+
       // Handle generic ended/next events
       if (event.data.type === 'video.ended' || event.data.type === 'video.next') {
         if (onProgress && (event.data.type as any) === 'video.ended') onProgress(999999); // max out progress

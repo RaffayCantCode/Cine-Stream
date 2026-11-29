@@ -142,12 +142,16 @@ export default function RootLayout({
             } catch(e) {}
           })();
           (function() {
-            /* Restore saved theme before first paint to avoid a flash */
+            /* Restore saved theme & design mode before first paint to avoid a flash */
             try {
               var THEMES = ['global','glass','oled','cinema','wisteria','solaris'];
               var t = window.localStorage.getItem('cinestream.theme');
               if (THEMES.indexOf(t) !== -1 && t !== 'global') {
                 document.documentElement.classList.add('theme-' + t);
+              }
+              var rawSettings = window.localStorage.getItem('cinestream_site_settings_v1');
+              if (rawSettings && rawSettings.indexOf('"designMode":"legacy"') !== -1) {
+                document.documentElement.classList.add('design-legacy');
               }
             } catch(e) {}
           })();

@@ -3,7 +3,10 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import type { EpisodeViewMode } from "@/components/episodes/EpisodeViews";
 
+export type DesignMode = "modern" | "legacy";
+
 export interface SiteSettings {
+  designMode: DesignMode;
   episodeViewMode: EpisodeViewMode;
   tvEpisodeViewMode: EpisodeViewMode;
   animeEpisodeViewMode: EpisodeViewMode;
@@ -16,6 +19,7 @@ export const SITE_SETTINGS_KEY = "cinestream_site_settings_v1";
 export const WATCHED_EPISODES_KEY = "cinestream_watched_episodes_v1";
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  designMode: "modern",
   episodeViewMode: "grid",
   tvEpisodeViewMode: "grid",
   animeEpisodeViewMode: "grid",
@@ -33,7 +37,19 @@ function isValidViewMode(mode: unknown): mode is EpisodeViewMode {
   return mode === "list" || mode === "grid" || mode === "numbers";
 }
 
+function isValidDesignMode(mode: unknown): mode is DesignMode {
+  return mode === "modern" || mode === "legacy";
+}
+
+export function applyDesignModeClass(mode: DesignMode): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle("design-legacy", mode === "legacy");
+}
+
 function normalizeSettingsObject(parsed: any): SiteSettings {
+  const designMode: DesignMode = isValidDesignMode(parsed?.designMode)
+    ? parsed.designMode
+    : DEFAULT_SITE_SETTINGS.designMode;
   const fallbackMode: EpisodeViewMode = isValidViewMode(parsed?.episodeViewMode)
     ? parsed.episodeViewMode
     : DEFAULT_SITE_SETTINGS.episodeViewMode;
@@ -45,6 +61,7 @@ function normalizeSettingsObject(parsed: any): SiteSettings {
     : fallbackMode;
 
   return {
+    designMode,
     episodeViewMode: tvEpisodeViewMode,
     tvEpisodeViewMode,
     animeEpisodeViewMode,
@@ -110,6 +127,7 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   memoryUpdatedAt = now;
 
   if (typeof window !== "undefined") {
+    applyDesignModeClass(next.designMode);
     try {
       localStorage.setItem(
         SITE_SETTINGS_KEY,
@@ -154,6 +172,7 @@ async function syncSiteSettingsWithServer(): Promise<void> {
           const effectiveTs = serverUpdatedAt > 0 ? serverUpdatedAt : Date.now();
           memorySettings = normalized;
           memoryUpdatedAt = effectiveTs;
+          applyDesignModeClass(normalized.designMode);
           try {
             localStorage.setItem(
               SITE_SETTINGS_KEY,
@@ -197,14 +216,20 @@ export function useSiteSettings() {
   const [settings, setSettings] = useState<SiteSettings>(() => getSiteSettings());
 
   useEffect(() => {
-    setSettings(getSiteSettings());
+    const initial = getSiteSettings();
+    setSettings(initial);
+    applyDesignModeClass(initial.designMode);
     void syncSiteSettingsWithServer();
 
     const handleUpdate = () => {
-      setSettings(getSiteSettings());
+      const latest = getSiteSettings();
+      setSettings(latest);
+      applyDesignModeClass(latest.designMode);
     };
     const handleFocus = () => {
-      setSettings(getSiteSettings());
+      const latest = getSiteSettings();
+      setSettings(latest);
+      applyDesignModeClass(latest.designMode);
       void syncSiteSettingsWithServer();
     };
     window.addEventListener("cinestream_settings_updated", handleUpdate);
