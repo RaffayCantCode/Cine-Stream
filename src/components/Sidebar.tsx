@@ -464,7 +464,7 @@ const SidebarInner = memo(function SidebarInner() {
                     {profileOpen && (
                       <>
                         <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)} />
-                        <div className="absolute bottom-full left-0 right-0 mb-2 z-50 py-2 rounded-2xl bg-zinc-900/98 border border-white/15 shadow-2xl shadow-black/90 overflow-hidden">
+                        <div className="absolute bottom-full left-0 right-0 mb-2 z-[60] py-2 rounded-2xl bg-[#12151c] border border-white/15 shadow-2xl shadow-black/95 overflow-hidden">
                           <div className="px-4 py-2 border-b border-white/10">
                             <p className="text-xs font-bold text-white truncate">{user.name}</p>
                             {user.email && (
