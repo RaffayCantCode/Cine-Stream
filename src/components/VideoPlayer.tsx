@@ -453,7 +453,10 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
             key={`${currentSource.type}-${retryCount}`}
             ref={iframeRef}
             src={currentSource.url}
-            className="w-full h-full"
+            width="100%"
+            height="100%"
+            frameBorder={0}
+            className="w-full h-full border-0"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
             allowFullScreen={true}
             referrerPolicy="no-referrer-when-downgrade"

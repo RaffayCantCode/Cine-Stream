@@ -473,7 +473,13 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   const hasEmbedBootedRef = useRef(false);
   const lastEmbedTimeRef = useRef(0);
   const embedDurationRef = useRef(0);
-  const effectiveIframeUrl = liveIframeUrl || fallbackIframeUrl;
+  const rawIframeUrl = liveIframeUrl || fallbackIframeUrl;
+  const effectiveIframeUrl =
+    rawIframeUrl && rawIframeUrl.includes("embedmaster.link/") && customSubtitle?.url
+      ? `${rawIframeUrl}${rawIframeUrl.includes("?") ? "&" : "?"}sub_url[]=${encodeURIComponent(
+          customSubtitle.url
+        )}&sub_label[]=${encodeURIComponent(customSubtitle.label || "Custom Subtitle")}`
+      : rawIframeUrl;
 
   useEffect(() => {
     hasEmbedBootedRef.current = false;
@@ -587,6 +593,9 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           <iframe
             key={effectiveIframeUrl}
             src={effectiveIframeUrl}
+            width="100%"
+            height="100%"
+            frameBorder={0}
             className="w-full h-full border-0 block pointer-events-auto"
             style={{ width: "100%", height: "100%", minWidth: "100%", minHeight: "100%", border: 0 }}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"

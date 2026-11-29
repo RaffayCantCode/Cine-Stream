@@ -110,8 +110,8 @@ function buildProviderUrl(
     case "embedmaster": {
       if (tmdbId) {
         return isMovie
-          ? `https://embedmaster.link/movie/${tmdbId}`
-          : `https://embedmaster.link/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
+          ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${tmdbId}`
+          : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
       }
       if (primaryId) {
         return `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub`;

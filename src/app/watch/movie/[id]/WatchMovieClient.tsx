@@ -114,7 +114,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("movie", movieId);
     return base[0] || {
-      url: `https://embedmaster.link/movie/${movieId}`,
+      url: `https://embedmaster.link/v29psuwudy778gxesg/movie/${movieId}`,
       name: "Source 1",
       type: "embedmaster",
       quality: "Best",

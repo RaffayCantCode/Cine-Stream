@@ -35,8 +35,8 @@ export async function GET(request: NextRequest) {
 
   const defaultEmbed =
     type === "movie"
-      ? `https://embedmaster.link/movie/${id}`
-      : `https://embedmaster.link/tv/${id}/${season}/${episode}`;
+      ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${id}`
+      : `https://embedmaster.link/v29psuwudy778gxesg/tv/${id}/${season}/${episode}`;
 
   // ── Strategy 1: VidLink Stream Resolver ──
   try {

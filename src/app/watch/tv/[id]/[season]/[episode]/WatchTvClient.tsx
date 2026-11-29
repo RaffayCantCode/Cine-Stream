@@ -161,7 +161,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("tv", showId, seasonNumber, episodeNumber);
     return base[0] || {
-      url: `https://embedmaster.link/tv/${showId}/${seasonNumber}/${episodeNumber}`,
+      url: `https://embedmaster.link/v29psuwudy778gxesg/tv/${showId}/${seasonNumber}/${episodeNumber}`,
       name: "Source 1",
       type: "embedmaster",
       quality: "Best",

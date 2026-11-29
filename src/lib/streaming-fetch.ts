@@ -58,15 +58,47 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
 ];
 
-function buildEmbedUrl(api: StreamingAPIConfig, type: "movie" | "tv", id: number, season?: number, episode?: number, progress?: number): string {
+export const EMBEDMASTER_PLAYER_ID = "v29psuwudy778gxesg";
+
+export interface CustomSubtitleOption {
+  url: string;
+  label: string;
+}
+
+function appendEmbedMasterSubtitles(embedUrl: string, subtitles?: CustomSubtitleOption[]): string {
+  if (!subtitles || subtitles.length === 0) return embedUrl;
+  const params = subtitles
+    .filter((sub) => Boolean(sub?.url))
+    .map(
+      (sub) =>
+        `sub_url[]=${encodeURIComponent(sub.url)}&sub_label[]=${encodeURIComponent(sub.label || "Custom Subtitle")}`
+    )
+    .join("&");
+  if (!params) return embedUrl;
+  return `${embedUrl}${embedUrl.includes("?") ? "&" : "?"}${params}`;
+}
+
+function buildEmbedUrl(
+  api: StreamingAPIConfig,
+  type: "movie" | "tv",
+  id: number | string,
+  season?: number,
+  episode?: number,
+  progress?: number,
+  subtitles?: CustomSubtitleOption[]
+): string {
   switch (api.type) {
     case "vidy":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
       return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 
-    case "embedmaster":
-      if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+    case "embedmaster": {
+      const baseEmbed =
+        type === "movie"
+          ? `${api.baseUrl}/${EMBEDMASTER_PLAYER_ID}/movie/${id}`
+          : `${api.baseUrl}/${EMBEDMASTER_PLAYER_ID}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return appendEmbedMasterSubtitles(baseEmbed, subtitles);
+    }
 
     case "vidlove":
       if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
@@ -127,7 +159,14 @@ export function getDefaultMovieOrder(): string[] {
   return STREAMING_APIS.map((api) => api.type);
 }
 
-export function getStreamingSources(type: "movie" | "tv", id: number, season?: number, episode?: number, progress?: number): StreamingSource[] {
+export function getStreamingSources(
+  type: "movie" | "tv",
+  id: number | string,
+  season?: number,
+  episode?: number,
+  progress?: number,
+  subtitles?: CustomSubtitleOption[]
+): StreamingSource[] {
   const defaultMovieTags: Record<string, string> = {
     embedmaster: "best",
     vidy: "best",
@@ -137,7 +176,7 @@ export function getStreamingSources(type: "movie" | "tv", id: number, season?: n
     vidsrc: "backup",
   };
   return STREAMING_APIS.map((api) => ({
-    url: buildEmbedUrl(api, type, id, season, episode, progress),
+    url: buildEmbedUrl(api, type, id, season, episode, progress, subtitles),
     name: api.name,
     type: api.type,
     quality: api.quality,
@@ -146,10 +185,10 @@ export function getStreamingSources(type: "movie" | "tv", id: number, season?: n
   }));
 }
 
-export function getFallbackEmbedUrl(type: "movie" | "tv", id: number, season?: number, episode?: number): string {
+export function getFallbackEmbedUrl(type: "movie" | "tv", id: number | string, season?: number, episode?: number): string {
   return type === "movie"
-    ? `https://embedmaster.link/movie/${id}`
-    : `https://embedmaster.link/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+    ? `https://embedmaster.link/${EMBEDMASTER_PLAYER_ID}/movie/${id}`
+    : `https://embedmaster.link/${EMBEDMASTER_PLAYER_ID}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 }
 
 export async function checkSourceHealth(): Promise<Record<string, { status: "online" | "offline"; latency?: number }>> {
