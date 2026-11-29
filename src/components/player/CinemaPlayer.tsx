@@ -168,6 +168,8 @@ export function CinemaPlayer({
   const [showServerMenu, setShowServerMenu] = useState(false);
   const [playerMode, setPlayerMode] = useState<"native" | "iframe">(isAnime ? "iframe" : "native");
   const [islandOpen, setIslandOpen] = useState(false);
+  const [showIdleHint, setShowIdleHint] = useState(true);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const islandRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchAutoHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -256,6 +258,34 @@ export function CinemaPlayer({
   // Video state
   const [isPlaying, setIsPlaying] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Detect browser F11 / OS fullscreen in addition to Fullscreen API
+  useEffect(() => {
+    const checkViewportFullscreen = () => {
+      if (typeof window === "undefined" || !window.screen) return;
+      const f11 =
+        Math.abs(window.innerHeight - window.screen.height) <= 4 &&
+        Math.abs(window.innerWidth - window.screen.width) <= 4;
+      setIsBrowserFullscreen(f11);
+    };
+    checkViewportFullscreen();
+    window.addEventListener("resize", checkViewportFullscreen);
+    return () => window.removeEventListener("resize", checkViewportFullscreen);
+  }, []);
+
+  // Briefly show the collapsed Source pill on initial mount / source switch in windowed mode,
+  // then fully unmount its visuals so GPU/DWM hardware video overlays never flash it when subtitles render.
+  useEffect(() => {
+    if (isFullscreen || isBrowserFullscreen) {
+      setShowIdleHint(false);
+      return;
+    }
+    setShowIdleHint(true);
+    const timer = setTimeout(() => {
+      setShowIdleHint(false);
+    }, 2200);
+    return () => clearTimeout(timer);
+  }, [activeServer.key, activeServer.name, metadata.season, metadata.episode, reloadKey, isFullscreen, isBrowserFullscreen]);
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
@@ -933,7 +963,7 @@ export function CinemaPlayer({
             e.stopPropagation();
             toggleFullscreen();
           }}
-          className="absolute bottom-0 right-0 w-12 h-12 sm:w-14 sm:h-14 z-30 cursor-pointer bg-transparent hover:bg-white/[0.04] active:bg-white/10 transition-colors focus:outline-none touch-manipulation"
+          className="absolute bottom-0 right-0 w-12 h-12 sm:w-14 sm:h-14 z-30 cursor-pointer bg-transparent focus:outline-none touch-manipulation"
         />
 
         {/* Reloading Source Floating Feedback */}
@@ -970,10 +1000,13 @@ export function CinemaPlayer({
 
       {/* ── Top-Center Dynamic Island Control Pill ──
           Always centered at the top edge (never collides with top-left or top-right embed controls).
-          Desktop: Hover to expand smoothly, auto-collapses when pointer leaves (with flicker-proof delay).
-          Mobile/Touch: Tap the notch to expand, tap outside / X / or auto-hides after 4.5s. */}
+          Hidden completely during fullscreen & active playback so DWM/MPO hardware video overlay
+          transitions (e.g. when subtitles appear/disappear) never flash the pill on screen.
+          Desktop: Hover top-center edge to expand smoothly, auto-collapses when pointer leaves.
+          Mobile/Touch: Tap top-center edge to expand, tap outside / X / or auto-hides after 4.5s. */}
       {(() => {
         const isIslandExpanded = islandOpen || showServerMenu || showEpisodeCarousel;
+        const shouldShowCollapsedPill = !isFullscreen && !isBrowserFullscreen && showIdleHint;
         return (
           <div
             ref={islandRef}
@@ -986,28 +1019,43 @@ export function CinemaPlayer({
               }
             }}
             className={`absolute top-0 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center pointer-events-auto select-none ${
-              isIslandExpanded ? "pt-2.5 pb-4 px-5" : "pt-1.5 pb-3 px-6"
+              isIslandExpanded ? "pt-2.5 pb-4 px-5" : shouldShowCollapsedPill ? "pt-1.5 pb-3 px-6" : "pt-0 pb-0 px-0"
             }`}
           >
             {!isIslandExpanded ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  cancelIslandTimers();
-                  setIslandOpen(true);
-                  scheduleTouchAutoHide();
-                }}
-                aria-label="Open player controls"
-                title="Player Controls (Hover or press M)"
-                className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-xl shadow-[0_6px_24px_rgba(0,0,0,0.65)] opacity-55 hover:opacity-100 active:scale-95 transition-all duration-200 cursor-pointer touch-manipulation"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" />
-                <span className="text-[10px] font-extrabold tracking-wider uppercase text-white/90 whitespace-nowrap">
-                  {activeServer.name || "Source 1"}
-                </span>
-                <span className="w-4 h-[2.5px] rounded-full bg-white/40 group-hover:bg-white/80 transition-colors shrink-0" />
-              </button>
+              shouldShowCollapsedPill ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    cancelIslandTimers();
+                    setIslandOpen(true);
+                    scheduleTouchAutoHide();
+                  }}
+                  aria-label="Open player controls"
+                  title="Player Controls (Hover or press M)"
+                  className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-zinc-950/90 hover:bg-zinc-900 border border-white/15 shadow-[0_6px_24px_rgba(0,0,0,0.75)] active:scale-95 transition-opacity duration-300 cursor-pointer touch-manipulation"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" />
+                  <span className="text-[10px] font-extrabold tracking-wider uppercase text-white/90 whitespace-nowrap">
+                    {activeServer.name || "Source 1"}
+                  </span>
+                  <span className="w-4 h-[2.5px] rounded-full bg-white/40 group-hover:bg-white/80 transition-colors shrink-0" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    cancelIslandTimers();
+                    setIslandOpen(true);
+                    scheduleTouchAutoHide();
+                  }}
+                  aria-label="Open player controls"
+                  title="Player Controls (Hover top center or press M)"
+                  className="w-56 sm:w-72 h-8 bg-transparent border-0 shadow-none outline-none focus:outline-none cursor-pointer touch-manipulation"
+                />
+              )
             ) : (
               <div
                 className="flex items-center gap-1 sm:gap-1.5 p-1.5 rounded-full bg-zinc-950/90 border border-white/15 backdrop-blur-2xl shadow-[0_18px_48px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 max-w-[calc(100vw-1rem)]"
