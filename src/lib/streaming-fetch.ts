@@ -10,19 +10,19 @@ interface StreamingAPIConfig {
 const STREAMING_APIS: StreamingAPIConfig[] = [
   {
     name: "Source 1",
-    baseUrl: "https://www.vidy.st",
-    type: "vidy",
-    quality: "Best",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://www.vidy.st",
-  },
-  {
-    name: "Source 2",
     baseUrl: "https://embedmaster.link",
     type: "embedmaster",
     quality: "Best",
     supportsNativeFullscreen: true,
     healthCheckUrl: "https://embedmaster.link",
+  },
+  {
+    name: "Source 2",
+    baseUrl: "https://www.vidy.st",
+    type: "vidy",
+    quality: "Best",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://www.vidy.st",
   },
   {
     name: "Source 3",
@@ -129,8 +129,8 @@ export function getDefaultMovieOrder(): string[] {
 
 export function getStreamingSources(type: "movie" | "tv", id: number, season?: number, episode?: number, progress?: number): StreamingSource[] {
   const defaultMovieTags: Record<string, string> = {
-    vidy: "best",
     embedmaster: "best",
+    vidy: "best",
     vidbolt: "good",
     vidrift: "good",
     autoembed: "ok",
@@ -148,8 +148,8 @@ export function getStreamingSources(type: "movie" | "tv", id: number, season?: n
 
 export function getFallbackEmbedUrl(type: "movie" | "tv", id: number, season?: number, episode?: number): string {
   return type === "movie"
-    ? `https://www.vidy.st/movie/${id}`
-    : `https://www.vidy.st/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+    ? `https://embedmaster.link/movie/${id}`
+    : `https://embedmaster.link/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 }
 
 export async function checkSourceHealth(): Promise<Record<string, { status: "online" | "offline"; latency?: number }>> {

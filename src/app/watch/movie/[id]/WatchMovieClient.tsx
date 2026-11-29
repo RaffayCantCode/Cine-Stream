@@ -83,16 +83,16 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
 
-    // Guarantee Vidy is strictly Source 1, EmbedMaster is Source 2, and VidBolt is Source 3
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx > 0) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.unshift(vidy);
-    }
+    // Guarantee EmbedMaster is strictly Source 1, Vidy is Source 2, and VidBolt is Source 3
     const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx !== -1 && emIdx !== 1) {
+    if (emIdx > 0) {
       const [em] = ordered.splice(emIdx, 1);
-      ordered.splice(1, 0, em);
+      ordered.unshift(em);
+    }
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 1) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.splice(1, 0, vidy);
     }
     const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
     if (vidboltIdx !== -1 && vidboltIdx !== 2) {
@@ -114,9 +114,9 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("movie", movieId);
     return base[0] || {
-      url: `https://www.vidy.st/movie/${movieId}`,
+      url: `https://embedmaster.link/movie/${movieId}`,
       name: "Source 1",
-      type: "vidy",
+      type: "embedmaster",
       quality: "Best",
       tag: "best",
     };
@@ -229,8 +229,8 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   // Preconnect embed domains early for lightning-fast iframe startup
   useEffect(() => {
     const domains = [
-      "https://www.vidy.st",
       "https://embedmaster.link",
+      "https://www.vidy.st",
       "https://vidbolt.xyz",
       "https://vidfast.pro",
       "https://autoembed.co",

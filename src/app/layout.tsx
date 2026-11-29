@@ -91,8 +91,8 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://graphql.anilist.co" />
 
         {/* Pre-warm DNS for primary streaming embed hosts */}
-        <link rel="dns-prefetch" href="https://www.vidy.st" />
         <link rel="dns-prefetch" href="https://embedmaster.link" />
+        <link rel="dns-prefetch" href="https://www.vidy.st" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
         <link rel="dns-prefetch" href="https://vidnest.fun" />
         <link rel="dns-prefetch" href="https://vidbolt.net" />

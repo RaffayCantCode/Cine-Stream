@@ -50,11 +50,11 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidnest", "animepahe",
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (vidy), 2=best (embedmaster), 3=good (vidbolt), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
+// Movie/TV: 1=best (embedmaster), 2=best (vidy), 3=good (vidbolt), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
-    vidy: "best",
     embedmaster: "best",
+    vidy: "best",
     vidbolt: "good",
     vidrift: "good",
     autoembed: "ok",
@@ -108,6 +108,20 @@ export function resolveSourceConfig(
   }
 
   entries.sort((a, b) => a.position - b.position);
+
+  if (category === "movie") {
+    const emIdx = entries.findIndex((e) => e.key === "embedmaster");
+    if (emIdx > 0) {
+      const [em] = entries.splice(emIdx, 1);
+      entries.unshift(em);
+    }
+    const vidyIdx = entries.findIndex((e) => e.key === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 1) {
+      const [vidy] = entries.splice(vidyIdx, 1);
+      entries.splice(1, 0, vidy);
+    }
+  }
+
   return entries.map(({ key, tag }) => ({ key, tag }));
 }
 
