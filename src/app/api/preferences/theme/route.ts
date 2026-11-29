@@ -9,10 +9,12 @@ import { z } from "zod";
 import { isThemeId, ThemeId, DEFAULT_THEME } from "@/lib/themes";
 
 const episodeModeEnum = z.enum(["list", "grid", "numbers"]);
-const designModeEnum = z.enum(["modern", "legacy"]);
+const navigationStyleEnum = z.enum(["floating", "sidebar"]);
+const playerStyleEnum = z.enum(["dedicated", "inline"]);
 
 const settingsSchema = z.object({
-  designMode: designModeEnum.optional(),
+  navigationStyle: navigationStyleEnum.optional(),
+  playerStyle: playerStyleEnum.optional(),
   episodeViewMode: episodeModeEnum.optional(),
   tvEpisodeViewMode: episodeModeEnum.optional(),
   animeEpisodeViewMode: episodeModeEnum.optional(),
@@ -29,7 +31,8 @@ const preferencesPatchSchema = z.object({
 interface StoredUserPreferences {
   theme: ThemeId;
   settings: {
-    designMode: "modern" | "legacy";
+    navigationStyle: "floating" | "sidebar";
+    playerStyle: "dedicated" | "inline";
     episodeViewMode: "list" | "grid" | "numbers";
     tvEpisodeViewMode: "list" | "grid" | "numbers";
     animeEpisodeViewMode: "list" | "grid" | "numbers";
@@ -61,12 +64,16 @@ function parseStoredPreferences(raw: string | null | undefined): StoredUserPrefe
       if (rawSettings && typeof rawSettings === "object") {
         const validMode = (m: unknown): "list" | "grid" | "numbers" =>
           m === "list" || m === "grid" || m === "numbers" ? m : "grid";
-        const validDesign = (d: unknown): "modern" | "legacy" =>
-          d === "legacy" ? "legacy" : "modern";
+        const legacyFallback = rawSettings.designMode === "legacy";
+        const validNav = (n: unknown): "floating" | "sidebar" =>
+          n === "sidebar" ? "sidebar" : n === "floating" ? "floating" : legacyFallback ? "sidebar" : "floating";
+        const validPlayer = (p: unknown): "dedicated" | "inline" =>
+          p === "inline" ? "inline" : p === "dedicated" ? "dedicated" : legacyFallback ? "inline" : "dedicated";
         const tvMode = validMode(rawSettings.tvEpisodeViewMode ?? rawSettings.episodeViewMode);
         const animeMode = validMode(rawSettings.animeEpisodeViewMode ?? rawSettings.episodeViewMode);
         settings = {
-          designMode: validDesign(rawSettings.designMode),
+          navigationStyle: validNav(rawSettings.navigationStyle),
+          playerStyle: validPlayer(rawSettings.playerStyle),
           episodeViewMode: tvMode,
           tvEpisodeViewMode: tvMode,
           animeEpisodeViewMode: animeMode,
@@ -165,7 +172,8 @@ export async function PATCH(request: Request) {
         : currentPrefs.theme;
 
     const baseSettings = currentPrefs.settings ?? {
-      designMode: "modern" as const,
+      navigationStyle: "floating" as const,
+      playerStyle: "dedicated" as const,
       episodeViewMode: "grid" as const,
       tvEpisodeViewMode: "grid" as const,
       animeEpisodeViewMode: "grid" as const,
@@ -184,7 +192,8 @@ export async function PATCH(request: Request) {
 
     const nextSettings = incomingSettings
       ? {
-          designMode: incomingSettings.designMode ?? baseSettings.designMode,
+          navigationStyle: incomingSettings.navigationStyle ?? baseSettings.navigationStyle,
+          playerStyle: incomingSettings.playerStyle ?? baseSettings.playerStyle,
           episodeViewMode: nextTvMode,
           tvEpisodeViewMode: nextTvMode,
           animeEpisodeViewMode: nextAnimeMode,

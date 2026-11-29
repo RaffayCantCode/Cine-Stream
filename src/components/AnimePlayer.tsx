@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useSession } from "next-auth/react";
-import { Server, RotateCcw, SkipForward, ChevronRight, Check, Loader2, Maximize2, Minimize2, Tv, Play, AlertTriangle } from "lucide-react";
+import { Cloud, Server, RotateCcw, SkipForward, ChevronDown, Check, Loader2, Maximize2, Minimize2, Tv, Play, AlertTriangle, X } from "lucide-react";
 import { fetchSourceConfig, SOURCE_TAG_LABELS, TAG_STYLES, type SourceTag } from "@/lib/streaming-config";
 
 interface ProviderSource {
@@ -623,37 +623,143 @@ export function AnimePlayer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onToggleTheater]);
 
+  const sourcesMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showSources) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (sourcesMenuRef.current && !sourcesMenuRef.current.contains(e.target as Node)) {
+        setShowSources(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowSources(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [showSources]);
+
   return (
     <div className="w-full space-y-3">
       <div className="flex items-center justify-between gap-3">
-        {/* Left Side: Source dropdown & Next Source */}
-        <div className="flex items-center gap-2 min-w-0">
+        {/* Left Side: Modern Sources popover trigger & Next Source */}
+        <div ref={sourcesMenuRef} className="relative flex items-center gap-2 min-w-0">
           <button
-            onClick={() => setShowSources(!showSources)}
-            className={`flex items-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r ${currentSource.color} border border-white/10 text-white text-xs font-bold transition-all hover:opacity-90 shadow-md cursor-pointer shrink-0`}
+            type="button"
+            onClick={() => setShowSources((prev) => !prev)}
+            className={`flex items-center gap-2 h-9 px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 active:scale-95 ${
+              showSources
+                ? "bg-white text-black shadow-md"
+                : "bg-white/[0.08] hover:bg-white/15 text-white/95 border border-white/10"
+            }`}
           >
-            <Server className="w-3.5 h-3.5 shrink-0 text-white/90" />
-            <span className="font-bold">{currentSource.name}</span>
+            <Cloud className={`w-3.5 h-3.5 shrink-0 ${showSources ? "text-black" : "text-emerald-400"}`} />
+            <span>{currentSource.name}</span>
             {currentSource?.tag ? (
-              <span className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${TAG_STYLES[currentSource.tag] || TAG_STYLES.good}`}>
+              <span
+                className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide leading-none ${
+                  showSources
+                    ? "bg-black/10 text-black border-black/15"
+                    : TAG_STYLES[currentSource.tag] || TAG_STYLES.good
+                }`}
+              >
                 {SOURCE_TAG_LABELS[currentSource.tag] || currentSource.tag}
               </span>
             ) : currentSource?.quality ? (
-              <span className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${QUALITY_STYLES[currentSource.quality]}`}>
+              <span
+                className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide leading-none ${
+                  showSources
+                    ? "bg-black/10 text-black border-black/15"
+                    : QUALITY_STYLES[currentSource.quality]
+                }`}
+              >
                 {currentSource.quality}
               </span>
             ) : null}
-            <ChevronRight className={`w-3.5 h-3.5 text-white/70 transition-transform ${showSources ? "rotate-90" : ""}`} />
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${showSources ? "rotate-180 text-black/70" : "text-white/60"}`} />
           </button>
+
           {providers.length > 1 && (
             <button
+              type="button"
               onClick={switchSource}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-white/75 hover:text-white text-xs font-semibold transition-all cursor-pointer shrink-0"
+              className="flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/80 hover:text-white text-xs font-bold transition-all cursor-pointer shrink-0 active:scale-95"
               title="Switch to next streaming source"
             >
               <SkipForward className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Next Source</span>
             </button>
+          )}
+
+          {showSources && (
+            <div className="absolute top-full left-0 mt-2 z-40 w-72 sm:w-80 bg-[#141418]/95 border border-white/15 rounded-2xl p-4 shadow-[0_25px_70px_rgba(0,0,0,0.95)] backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-150 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Server className="w-3.5 h-3.5 text-primary" />
+                  <h4 className="text-xs font-extrabold text-white tracking-wide">Stream Sources</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSources(false)}
+                  className="text-white/50 hover:text-white transition-colors cursor-pointer p-1 rounded-lg hover:bg-white/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {providers.map((source, index) => {
+                  const isActive = sourceIndex === index;
+                  const tagLabel = source.tag
+                    ? SOURCE_TAG_LABELS[source.tag] || source.tag
+                    : source.quality;
+                  const tagStyle = source.tag
+                    ? TAG_STYLES[source.tag] || TAG_STYLES.good
+                    : QUALITY_STYLES[source.quality];
+
+                  return (
+                    <button
+                      key={source.provider}
+                      type="button"
+                      onClick={() => handleSourceChange(index, source.provider)}
+                      className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? "bg-white/15 text-white ring-1 ring-white/30 shadow-md"
+                          : "text-white/70 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isActive
+                              ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                              : "bg-white/30"
+                          }`}
+                        />
+                        <span className="truncate">{source.name}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border tracking-wide uppercase ${tagStyle}`}
+                        >
+                          {tagLabel}
+                        </span>
+                        {isActive && !isLoading && !hasError && (
+                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        )}
+                        {isActive && isLoading && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-white/80 shrink-0" />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 
@@ -661,11 +767,12 @@ export function AnimePlayer({
         <div className="flex items-center gap-2 shrink-0 ml-auto">
           {onToggleTheater && (
             <button
+              type="button"
               onClick={onToggleTheater}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all shadow-sm cursor-pointer ${
+              className={`flex items-center gap-1.5 h-9 px-3.5 rounded-full border text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95 ${
                 isTheaterMode
-                  ? "bg-primary text-primary-foreground border-primary/40 ring-1 ring-primary/30"
-                  : "bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-white/75 hover:text-white"
+                  ? "bg-white text-black border-white"
+                  : "bg-white/[0.08] hover:bg-white/15 border-white/10 text-white/90 hover:text-white"
               }`}
               title="Toggle Theater Mode [T]"
             >
@@ -674,11 +781,12 @@ export function AnimePlayer({
             </button>
           )}
           <button
+            type="button"
             onClick={retrySource}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-white/75 hover:text-white rounded-xl text-xs font-semibold transition-all shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 h-9 px-3.5 bg-white/[0.08] hover:bg-white/15 border border-white/10 text-white/90 hover:text-white rounded-full text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95"
             title="Reload video player"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
             <span className="hidden sm:inline">Reload</span>
           </button>
         </div>
@@ -706,36 +814,6 @@ export function AnimePlayer({
               </button>
             )}
           </div>
-        </div>
-      )}
-
-      {showSources && (
-        <div
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 p-4 rounded-2xl bg-black/70 backdrop-blur-2xl border border-white/10 shadow-2xl animate-fade-in-up"
-          style={{ animationDuration: "0.2s" }}
-        >
-          {providers.map((source, index) => {
-            const isActive = sourceIndex === index;
-            return (
-              <button
-                key={source.provider}
-                onClick={() => handleSourceChange(index, source.provider)}
-                className={`flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-bold transition-all ${
-                  isActive
-                    ? `bg-gradient-to-r ${source.color} border border-white/10 text-white shadow-lg`
-                    : "bg-white/[0.06] text-white/60 hover:bg-white/[0.1] hover:text-white"
-                }`}
-              >
-                <Server className={`w-4 h-4 shrink-0 ${isActive ? "" : "text-white/30"}`} />
-                <span className="flex-1 text-left">{source.name}</span>
-                <span className={`rounded-md border px-1.5 py-0.5 text-[9px] leading-none ${source.tag ? (TAG_STYLES[source.tag] || TAG_STYLES.good) : QUALITY_STYLES[source.quality]}`}>
-                  {source.tag ? (SOURCE_TAG_LABELS[source.tag] || source.tag) : source.quality}
-                </span>
-                {isActive && !isLoading && !hasError && <Check className="w-3.5 h-3.5 text-emerald-300" />}
-                {isActive && isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              </button>
-            );
-          })}
         </div>
       )}
 

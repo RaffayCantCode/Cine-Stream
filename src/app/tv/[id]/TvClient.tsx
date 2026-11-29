@@ -177,7 +177,7 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
   const queueRef = useRef<HTMLDivElement>(null);
   const selectedEpRef = useRef<HTMLButtonElement>(null);
   const { settings: siteSettings, updateSettings: updateSiteSettings } = useSiteSettings();
-  const isLegacy = siteSettings.designMode === "legacy";
+  const isInlinePlayer = siteSettings.playerStyle === "inline";
   const tvViewMode = siteSettings.tvEpisodeViewMode;
 
   const handleToggleTheater = () => {
@@ -546,37 +546,37 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
           }),
         }).catch(() => {});
       }
-      if (isLegacy) {
+      if (isInlinePlayer) {
         setIsPlaying(true);
       } else {
         router.push(`/watch/tv/${id}/${targetSeason}/${targetEpisode}`);
       }
     }
-  }, [show, id, router, status, isLegacy]);
+  }, [show, id, router, status, isInlinePlayer]);
 
-  // Prefetch watch route for instant page transition in Modern mode
+  // Prefetch watch route for instant page transition when using dedicated player page
   useEffect(() => {
-    if (id && !isLegacy) {
+    if (id && !isInlinePlayer) {
       router.prefetch(`/watch/tv/${id}/${playingSeason || 1}/${playingEpisode || 1}`);
     }
-  }, [id, playingSeason, playingEpisode, router, isLegacy]);
+  }, [id, playingSeason, playingEpisode, router, isInlinePlayer]);
 
-  // Scroll to inline player & active episode queue item in Legacy mode
+  // Scroll to inline player & active episode queue item when playing on details page
   useEffect(() => {
-    if (!isLegacy || !isPlaying) return;
+    if (!isInlinePlayer || !isPlaying) return;
     const timer = setTimeout(() => {
       playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
     return () => clearTimeout(timer);
-  }, [isLegacy, isPlaying]);
+  }, [isInlinePlayer, isPlaying]);
 
   useEffect(() => {
-    if (!isLegacy || !isPlaying || seasonLoading || !selectedEpRef.current || playingSeason !== selectedSeason) return;
+    if (!isInlinePlayer || !isPlaying || seasonLoading || !selectedEpRef.current || playingSeason !== selectedSeason) return;
     const timer = setTimeout(() => {
       selectedEpRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 150);
     return () => clearTimeout(timer);
-  }, [isLegacy, playingEpisode, playingSeason, selectedSeason, isPlaying, seasonLoading, seasonData?.episodes?.length]);
+  }, [isInlinePlayer, playingEpisode, playingSeason, selectedSeason, isPlaying, seasonLoading, seasonData?.episodes?.length]);
 
   // Persist state
   useEffect(() => {
@@ -695,7 +695,7 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
       }
     }
 
-    if (isLegacy) {
+    if (isInlinePlayer) {
       if (typeof window !== "undefined") {
         try {
           const url = new URL(window.location.href);
@@ -1024,10 +1024,10 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
           </span>
         </div>
       )}
-      {isLegacy && isPlaying && (
+      {isInlinePlayer && isPlaying && (
         <div
           ref={playerRef}
-          className={`select-none ${
+          className={`scroll-mt-20 md:scroll-mt-24 select-none ${
             isTheaterMode ? "space-y-6" : "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start"
           }`}
         >

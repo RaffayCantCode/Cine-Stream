@@ -31,7 +31,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const { data: session } = useSession();
 
   useEffect(() => {
-    if (getSiteSettings().designMode === "legacy") {
+    if (getSiteSettings().playerStyle === "inline") {
       router.replace(`/movie/${movieId}?autoplay=1`);
     }
   }, [movieId, router]);

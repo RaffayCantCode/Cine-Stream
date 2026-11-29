@@ -111,7 +111,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   const { data: session } = useSession();
 
   useEffect(() => {
-    if (getSiteSettings().designMode === "legacy") {
+    if (getSiteSettings().playerStyle === "inline") {
       const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
       const sParam = search?.get("season");
       const seasonSuffix = sParam ? `&season=${encodeURIComponent(sParam)}` : "";

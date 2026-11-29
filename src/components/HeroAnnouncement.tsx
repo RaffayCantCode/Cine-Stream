@@ -8,7 +8,7 @@ import { useSiteSettings } from "@/lib/user-settings";
 export const HeroAnnouncement = memo(function HeroAnnouncement() {
   const { message, isLoading } = useAnnouncement();
   const { settings } = useSiteSettings();
-  const isLegacy = settings.designMode === "legacy";
+  const hasSidebar = settings.navigationStyle === "sidebar";
   const [dismissed, setDismissed] = useState(false);
 
   if (isLoading || !message || message.trim().length === 0 || dismissed) {
@@ -18,7 +18,7 @@ export const HeroAnnouncement = memo(function HeroAnnouncement() {
   return (
     <div
       className={`absolute top-[calc(4.25rem+env(safe-area-inset-top,0px))] sm:top-[calc(4.5rem+env(safe-area-inset-top,0px))] md:top-4 left-3 sm:left-6 ${
-        isLegacy ? "md:left-6 lg:left-8" : "md:left-56 lg:left-60"
+        hasSidebar ? "md:left-6 lg:left-8" : "md:left-56 lg:left-60"
       } z-30 max-w-[calc(100%-1.5rem)] sm:max-w-md md:max-w-lg lg:max-w-xl pointer-events-auto transition-all duration-300 animate-fade-in-up`}
       role="region"
       aria-label="Site Announcement"

@@ -93,7 +93,7 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
   const [error, setError] = useState<string | null>(null);
   const playerRef = useRef<HTMLDivElement>(null);
   const { settings: siteSettings } = useSiteSettings();
-  const isLegacy = siteSettings.designMode === "legacy";
+  const isInlinePlayer = siteSettings.playerStyle === "inline";
 
   const handleToggleTheater = () => {
     setIsTheaterMode((prev) => {
@@ -233,7 +233,7 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
     const autoPlay = searchParams.get("autoplay") === "1";
     
     if (autoPlay) {
-      if (isLegacy) {
+      if (isInlinePlayer) {
         if (status === "authenticated") {
           fetch("/api/watch-history", {
             method: "POST",
@@ -252,23 +252,23 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
         router.push(`/watch/movie/${id}`);
       }
     }
-  }, [movie, id, router, status, isLegacy]);
+  }, [movie, id, router, status, isInlinePlayer]);
 
-  // Prefetch watch page route for instantaneous transition in Modern mode
+  // Prefetch watch page route for instantaneous transition when using dedicated player page
   useEffect(() => {
-    if (id && !isLegacy) {
+    if (id && !isInlinePlayer) {
       router.prefetch(`/watch/movie/${id}`);
     }
-  }, [id, router, isLegacy]);
+  }, [id, router, isInlinePlayer]);
 
-  // Scroll smoothly to inline player when started in Legacy mode
+  // Scroll smoothly to inline player when started on details page
   useEffect(() => {
-    if (!isLegacy || !isPlaying) return;
+    if (!isInlinePlayer || !isPlaying) return;
     const timer = setTimeout(() => {
       playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
     return () => clearTimeout(timer);
-  }, [isLegacy, isPlaying]);
+  }, [isInlinePlayer, isPlaying]);
 
   const handleWatch = async () => {
     if (status === "authenticated" && movie) {
@@ -306,7 +306,7 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
       } catch {}
     }
 
-    if (isLegacy) {
+    if (isInlinePlayer) {
       setIsPlaying(true);
       setTimeout(() => {
         playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -538,10 +538,10 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
           </div>
         </CinematicHero>
 
-      {isLegacy && isPlaying && (
+      {isInlinePlayer && isPlaying && (
         <div
           ref={playerRef}
-          className={`mx-auto mt-8 mb-4 transition-all duration-300 ${
+          className={`mx-auto mt-8 mb-4 scroll-mt-20 md:scroll-mt-24 transition-all duration-300 ${
             isTheaterMode ? "w-full max-w-none px-2 sm:px-4 md:px-6" : "w-full px-4 sm:px-6 md:px-10 lg:px-12 xl:px-14"
           }`}
         >

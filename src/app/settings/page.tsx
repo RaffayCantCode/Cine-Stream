@@ -23,16 +23,22 @@ import {
   Check,
   ChevronDown,
   PanelLeft,
+  MonitorPlay,
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { useTheme } from "@/context/ThemeContext";
 import { THEMES, DEFAULT_THEME, getTheme, type ThemeDefinition } from "@/lib/themes";
-import { useSiteSettings, clearAllWatchedEpisodes, type DesignMode } from "@/lib/user-settings";
+import {
+  useSiteSettings,
+  clearAllWatchedEpisodes,
+  type NavigationStyle,
+  type PlayerStyle,
+} from "@/lib/user-settings";
 import { usePageContentReady } from "@/lib/pageLoad";
 import { cn } from "@/lib/utils";
 import type { EpisodeViewMode } from "@/components/episodes/EpisodeViews";
 
-type SettingsTabId = "account" | "appearance" | "playback" | "support";
+type SettingsTabId = "account" | "design" | "appearance" | "playback" | "support";
 
 const EPISODE_VIEW_OPTIONS: {
   mode: EpisodeViewMode;
@@ -50,6 +56,7 @@ const SETTINGS_TABS: {
   icon: typeof User;
 }[] = [
   { id: "account", label: "Account", icon: User },
+  { id: "design", label: "Design", icon: PanelLeft },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "playback", label: "Playback", icon: Play },
   { id: "support", label: "Support", icon: Info },
@@ -322,9 +329,14 @@ export default function SettingsPage() {
     { value: "off", label: "Off" },
   ];
 
-  const designModeOptions: SegmentedOption<DesignMode>[] = [
-    { value: "modern", label: "Modern" },
-    { value: "legacy", label: "Legacy" },
+  const navigationStyleOptions: SegmentedOption<NavigationStyle>[] = [
+    { value: "floating", label: "Full Page" },
+    { value: "sidebar", label: "Classic Sidebar" },
+  ];
+
+  const playerStyleOptions: SegmentedOption<PlayerStyle>[] = [
+    { value: "dedicated", label: "Player Page" },
+    { value: "inline", label: "Details Page" },
   ];
 
   return (
@@ -439,7 +451,52 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* ── 2. Appearance Section ── */}
+        {/* ── 2. Design Section (Independent Layout & Player Controls) ── */}
+        <section
+          id="section-design"
+          className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6 sm:p-8 scroll-mt-24"
+        >
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+              Design
+            </h2>
+            <p className="text-xs sm:text-sm text-white/55 mt-1">
+              Mix and match navigation layout and media player placement independently.
+            </p>
+          </div>
+
+          <div className="mt-6 divide-y divide-white/[0.07]">
+            {/* Navigation / Sidebar Setting */}
+            <SettingRow
+              icon={<PanelLeft className="w-4 h-4 text-white/75" />}
+              title="Sidebar & Navigation"
+              description="Use Full Page floating menus or pin the Classic Sidebar along the left edge."
+            >
+              <SegmentedPillToggle
+                ariaLabel="Sidebar & Navigation Style"
+                value={settings.navigationStyle}
+                options={navigationStyleOptions}
+                onChange={(style) => updateSettings({ navigationStyle: style })}
+              />
+            </SettingRow>
+
+            {/* Media Player Placement Setting */}
+            <SettingRow
+              icon={<MonitorPlay className="w-4 h-4 text-white/75" />}
+              title="Media Player"
+              description="Open a dedicated full-screen Player Page or watch directly inside the movie/series Details Page."
+            >
+              <SegmentedPillToggle
+                ariaLabel="Media Player Style"
+                value={settings.playerStyle}
+                options={playerStyleOptions}
+                onChange={(style) => updateSettings({ playerStyle: style })}
+              />
+            </SettingRow>
+          </div>
+        </section>
+
+        {/* ── 3. Appearance Section ── */}
         <section
           id="section-appearance"
           className="relative z-20 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6 sm:p-8 scroll-mt-24"
@@ -449,25 +506,11 @@ export default function SettingsPage() {
               Appearance
             </h2>
             <p className="text-xs sm:text-sm text-white/55 mt-1">
-              Change the look of the site to suit your needs.
+              Customize color themes and episode browsing layouts.
             </p>
           </div>
 
           <div className="mt-6 divide-y divide-white/[0.07]">
-            {/* Site Design Mode (Modern vs Legacy) */}
-            <SettingRow
-              icon={<PanelLeft className="w-4 h-4 text-white/75" />}
-              title="Design"
-              description="Choose between Modern (floating navigation & dedicated player page) and Legacy (classic left sidebar & inline media player on movie/show pages)."
-            >
-              <SegmentedPillToggle
-                ariaLabel="Site Design Mode"
-                value={settings.designMode}
-                options={designModeOptions}
-                onChange={(mode) => updateSettings({ designMode: mode })}
-              />
-            </SettingRow>
-
             {/* Theme Dropdown */}
             <SettingRow
               icon={<Palette className="w-4 h-4 text-white/75" />}

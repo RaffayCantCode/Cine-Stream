@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { 
   Home, 
-  TrendingUp,
   Film, 
   Tv, 
   Sparkles, 
@@ -19,9 +18,8 @@ import {
   ShieldCheck, 
   Bookmark, 
   Settings,
-  Bug,
 } from "lucide-react";
-import { memo, useEffect, useState, useRef, useMemo } from "react";
+import { createContext, useContext, memo, useEffect, useState, useRef, useMemo, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useSession, signIn, signOut } from "next-auth/react";
@@ -29,10 +27,10 @@ import { useWatchlist } from "@/context/WatchlistContext";
 import { useTheme } from "@/context/ThemeContext";
 import { getTheme } from "@/lib/themes";
 import { useSiteSettings } from "@/lib/user-settings";
-import { ThemeButton } from "@/components/ThemeButton";
 import { WatchlistLink } from "@/components/WatchlistLink";
-import { InstallAppButton } from "@/components/pwa/InstallAppButton";
 import { prefetchBrowseRoute, prefetchPrimaryBrowse, prefetchPrimaryBrowseRoutes } from "@/lib/browse-prefetch";
+
+const GlobalSidebarMountedContext = createContext(false);
 
 // The admin panel is a large, admin-only chunk. Loading it lazily keeps it out
 // of the bundle (and off the hydration path) for every regular visitor.
@@ -49,18 +47,26 @@ const navLinks = [
   { href: "/manga", label: "Manga", icon: BookOpen },
 ];
 
-const legacyNavItems: { href: string; icon: any; label: string; subtitle?: string }[] = [
+const classicSidebarItems: { href: string; icon: any; label: string }[] = [
   { href: "/", icon: Home, label: "Home" },
-  { href: "/browse/trending", icon: TrendingUp, label: "Trending" },
   { href: "/browse/movies", icon: Film, label: "Movies" },
   { href: "/browse/tv", icon: Tv, label: "TV Shows" },
-  { href: "/anime", icon: Sparkles, label: "Anime", subtitle: "JP Dub + Eng Subtitles" },
-  { href: "/manga", icon: BookOpen, label: "Manga", subtitle: "Manga & Manhwa" },
-  { href: "/browse/franchises", icon: Library, label: "Franchises", subtitle: "Collections & Sagas" },
+  { href: "/anime", icon: Sparkles, label: "Anime" },
+  { href: "/manga", icon: BookOpen, label: "Manga" },
+  { href: "/browse/franchises", icon: Library, label: "Franchises" },
   { href: "/watchlist", icon: Bookmark, label: "Wishlist" },
 ];
 
-export const Sidebar = memo(function Sidebar() {
+function shouldHideGlobalSidebar(pathname: string | null): boolean {
+  if (!pathname) return false;
+  if (pathname === "/watch" || pathname.startsWith("/watch/")) return true;
+  if (pathname === "/shorts" || pathname.startsWith("/shorts/")) return true;
+  if (pathname === "/landing" || pathname.startsWith("/landing/")) return true;
+  if (/^\/manga\/[^/]+\/read(\/|$)/.test(pathname)) return true;
+  return false;
+}
+
+const SidebarInner = memo(function SidebarInner() {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status } = useSession();
@@ -77,7 +83,7 @@ export const Sidebar = memo(function Sidebar() {
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
   const { settings } = useSiteSettings();
-  const isLegacy = settings.designMode === "legacy";
+  const isClassicSidebar = settings.navigationStyle === "sidebar";
 
   const { theme, customThemes } = useTheme();
   const currentTheme = useMemo(() => getTheme(theme, customThemes), [theme, customThemes]);
@@ -201,30 +207,27 @@ export const Sidebar = memo(function Sidebar() {
     };
   }, []);
 
-  const isWatchPage = pathname?.startsWith("/watch/") || pathname === "/watch";
-  if (isWatchPage) return null;
+  if (shouldHideGlobalSidebar(pathname)) return null;
 
-  if (isLegacy) {
+  if (isClassicSidebar) {
     return (
       <>
-        {/* ── Legacy Mobile Top Header ── */}
-        <header className="md:hidden fixed top-0 inset-x-0 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] premium-glass z-40 flex items-center justify-between px-3 transform-gpu will-change-transform">
-          <Link href="/" className="flex items-center gap-1.5 shrink-0 min-w-0">
-            <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-md shrink-0" />
-            <span className="font-extrabold text-sm sm:text-base tracking-wider hidden min-[420px]:inline-block truncate">
+        {/* ── Classic Mobile Top Header ── */}
+        <header className="md:hidden fixed top-0 inset-x-0 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] premium-glass z-40 flex items-center justify-between px-4 transform-gpu">
+          <Link href="/" className="flex items-center gap-2 shrink-0 min-w-0">
+            <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-7 h-7 drop-shadow-md shrink-0" />
+            <span className="font-extrabold text-sm sm:text-base tracking-wider truncate">
               <span className="text-white">CINE</span>
               <span className="bg-gradient-to-r from-[#7B8EA9] via-[#A3B3CC] to-[#D3D1CE] bg-clip-text text-transparent">STREAM</span>
             </span>
           </Link>
 
-          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-            <ThemeButton compact className="md:hidden" />
+          <div className="flex items-center gap-1 shrink-0">
             <WatchlistLink compact className="md:hidden" />
-            <InstallAppButton compact className="md:hidden" />
             <Link
               href="/settings"
               className={cn(
-                "p-1.5 sm:p-2 text-white/55 hover:text-white rounded-xl transition-all touch-manipulation",
+                "p-2 text-white/60 hover:text-white rounded-xl transition-all touch-manipulation",
                 pathname === "/settings" && "text-white bg-white/[0.08]"
               )}
               aria-label="Settings"
@@ -236,7 +239,7 @@ export const Sidebar = memo(function Sidebar() {
               <button
                 type="button"
                 onClick={() => setAdminPanelOpen(true)}
-                className="p-1.5 sm:p-2 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl transition-all touch-manipulation cursor-pointer"
+                className="p-2 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl transition-all touch-manipulation cursor-pointer"
                 aria-label="Admin Panel"
                 title="Admin Panel"
               >
@@ -246,12 +249,12 @@ export const Sidebar = memo(function Sidebar() {
             <Link
               href="/search"
               className={cn(
-                "p-1.5 sm:p-2 text-white/50 hover:text-white rounded-xl transition-all touch-manipulation",
-                pathname === "/search" && "text-[#7288AE] bg-white/[0.06]"
+                "p-2 text-white/60 hover:text-white rounded-xl transition-all touch-manipulation",
+                pathname === "/search" && "text-white bg-white/[0.08]"
               )}
               aria-label="Search"
             >
-              <Search className="w-4 h-4 sm:w-5 sm:h-5" />
+              <Search className="w-4 h-4" />
             </Link>
 
             {status !== "loading" && (
@@ -260,17 +263,17 @@ export const Sidebar = memo(function Sidebar() {
                   <button
                     type="button"
                     onClick={() => setProfileOpen((v) => !v)}
-                    className="flex items-center p-1.5 hover:bg-white/[0.06] rounded-full transition-all touch-manipulation cursor-pointer"
+                    className="flex items-center p-1 hover:bg-white/[0.06] rounded-full transition-all touch-manipulation cursor-pointer"
                   >
                     {user.image ? (
                       <img
                         src={user.image}
                         alt={user.name ?? "User"}
-                        className="w-8 h-8 rounded-full object-cover ring-1 ring-white/20"
+                        className="w-7 h-7 rounded-full object-cover ring-1 ring-white/20"
                       />
                     ) : (
-                      <div className="p-2 rounded-xl bg-white/[0.06] text-white/60">
-                        <User className="w-5 h-5" />
+                      <div className="w-7 h-7 rounded-full bg-white/10 text-white/80 flex items-center justify-center text-xs font-bold">
+                        {user.name?.[0]?.toUpperCase() || <User className="w-4 h-4" />}
                       </div>
                     )}
                   </button>
@@ -280,33 +283,8 @@ export const Sidebar = memo(function Sidebar() {
                       <div className="absolute top-full right-0 mt-2 z-50 w-52 py-2 rounded-2xl bg-zinc-900 border border-white/15 shadow-2xl shadow-black/80 overflow-hidden">
                         <div className="px-4 py-2.5 border-b border-white/10">
                           <p className="text-sm font-extrabold text-white truncate">{user.name}</p>
-                          {isAdmin && (
-                            <span className="inline-block mt-1 text-[10px] uppercase font-black px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              Admin
-                            </span>
-                          )}
+                          {user.email && <p className="text-[11px] text-white/50 truncate mt-0.5">{user.email}</p>}
                         </div>
-                        <Link
-                          href="/settings"
-                          onClick={() => setProfileOpen(false)}
-                          className="flex items-center gap-2.5 w-full px-4 py-2.5 text-xs font-bold text-white/80 hover:text-white hover:bg-white/10 transition-colors border-b border-white/10"
-                        >
-                          <Settings className="w-4 h-4" />
-                          Settings
-                        </Link>
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAdminPanelOpen(true);
-                              setProfileOpen(false);
-                            }}
-                            className="flex items-center gap-2.5 w-full px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/10 transition-colors border-b border-white/10 cursor-pointer"
-                          >
-                            <ShieldCheck className="w-4 h-4 text-amber-400" />
-                            Admin Panel
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -326,7 +304,7 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   type="button"
                   onClick={() => signIn()}
-                  className="p-2.5 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors flex items-center justify-center touch-manipulation shadow-md cursor-pointer"
+                  className="p-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors flex items-center justify-center touch-manipulation shadow-md cursor-pointer"
                   aria-label="Log in"
                 >
                   <LogIn className="w-4 h-4" />
@@ -336,9 +314,9 @@ export const Sidebar = memo(function Sidebar() {
           </div>
         </header>
 
-        {/* ── Legacy Mobile Bottom Navigation Bar ── */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 h-[calc(4rem+env(safe-area-inset-bottom))] premium-glass z-40 flex items-center justify-around pb-[env(safe-area-inset-bottom)] px-2 transform-gpu will-change-transform">
-          {legacyNavItems
+        {/* ── Classic Mobile Bottom Navigation Bar ── */}
+        <nav className="md:hidden fixed bottom-0 inset-x-0 h-[calc(4rem+env(safe-area-inset-bottom))] premium-glass z-40 flex items-center justify-around pb-[env(safe-area-inset-bottom)] px-2 transform-gpu">
+          {classicSidebarItems
             .filter((item) => item.href !== "/browse/franchises" && item.href !== "/watchlist")
             .map(({ href, icon: Icon, label }) => {
               const isActive = pathname === href || (href !== "/" && pathname.startsWith(href));
@@ -350,15 +328,15 @@ export const Sidebar = memo(function Sidebar() {
                   onFocus={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
                   onPointerDown={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
                   className={cn(
-                    "relative flex-1 h-full flex flex-col items-center justify-center transition-all duration-300 select-none touch-manipulation cursor-pointer",
-                    isActive ? "text-white" : "text-white/40 hover:text-white"
+                    "relative flex-1 h-full flex flex-col items-center justify-center transition-all duration-200 select-none touch-manipulation cursor-pointer",
+                    isActive ? "text-white" : "text-white/45 hover:text-white"
                   )}
                 >
                   {isActive && (
-                    <div className="absolute top-0 w-8 h-1 rounded-full bg-white transition-all duration-300" />
+                    <div className="absolute top-0 w-8 h-1 rounded-full bg-white transition-all duration-200" />
                   )}
                   <Icon className="w-5 h-5 mb-0.5" />
-                  <span className="text-[9px] font-semibold tracking-tight truncate max-w-full">
+                  <span className="text-[10px] font-semibold tracking-tight truncate max-w-full">
                     {label}
                   </span>
                 </Link>
@@ -366,31 +344,34 @@ export const Sidebar = memo(function Sidebar() {
             })}
         </nav>
 
-        {/* ── Legacy Desktop Left Sidebar ── */}
+        {/* ── Classic Desktop Left Sidebar (Persistent across route transitions) ── */}
         <aside
-          data-legacy-sidebar="true"
-          className="hidden md:flex fixed top-0 left-0 bottom-0 w-56 lg:w-64 z-50 flex-col bg-background/95 backdrop-blur-sm border-r border-white/[0.08] shadow-[8px_0_32px_rgba(0,0,0,0.6)]"
+          data-classic-sidebar="true"
+          className="hidden md:flex fixed top-0 left-0 bottom-0 w-56 lg:w-64 z-50 flex-col bg-background/95 backdrop-blur-xl border-r border-white/[0.08] shadow-[8px_0_32px_rgba(0,0,0,0.55)] select-none"
         >
-          {/* Logo */}
-          <div className="pt-4 pb-2 px-4 flex items-center justify-between gap-2">
+          {/* Brand Header */}
+          <div className="px-5 pt-6 pb-5">
             <Link
               href="/"
               prefetch={true}
               onMouseEnter={() => router.prefetch("/")}
               className="flex items-center gap-3 group min-w-0"
             >
-              <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-8 h-8 shrink-0 group-hover:scale-105 transition-transform" />
-              <span className="font-extrabold text-xl tracking-wider truncate">
+              <img
+                src="/logo-icon.svg?v=22"
+                alt="CineStream"
+                className="w-8 h-8 shrink-0 group-hover:scale-105 transition-transform drop-shadow"
+              />
+              <span className="font-black text-lg lg:text-xl tracking-wider truncate">
                 <span className="text-white">CINE</span>
                 <span className="bg-gradient-to-r from-[#7B8EA9] via-[#A3B3CC] to-[#D3D1CE] bg-clip-text text-transparent">STREAM</span>
               </span>
             </Link>
-            <ThemeButton compact className="shrink-0" />
           </div>
 
-          {/* Primary Navigation (includes Manga!) */}
-          <nav className="flex-1 px-3 py-1 flex flex-col gap-0.5 overflow-y-auto custom-scrollbar">
-            {legacyNavItems.map((item) => {
+          {/* Primary Navigation */}
+          <nav className="flex-1 px-3 py-1 flex flex-col gap-1 overflow-y-auto custom-scrollbar">
+            {classicSidebarItems.map((item) => {
               const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
               const isWishlist = item.href === "/watchlist";
 
@@ -402,17 +383,17 @@ export const Sidebar = memo(function Sidebar() {
                   onFocus={() => { prefetchBrowseRoute(item.href); router.prefetch(item.href); }}
                   onPointerDown={() => { prefetchBrowseRoute(item.href); router.prefetch(item.href); }}
                   className={cn(
-                    "group relative flex items-center gap-3 px-3 py-2 rounded-xl transition-all duration-200 select-none",
+                    "group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm transition-colors duration-150",
                     isActive
-                      ? "text-white font-extrabold"
-                      : "text-white/85 font-bold hover:text-white hover:bg-white/[0.08]"
+                      ? "text-white font-bold"
+                      : "text-white/65 font-semibold hover:text-white hover:bg-white/[0.05]"
                   )}
                 >
                   {isActive && (
                     <motion.div
-                      layoutId="legacy-nav-pill"
-                      className="absolute inset-0 rounded-xl -z-10 bg-white/15 border border-white/30 shadow-[0_4px_20px_rgba(255,255,255,0.15)] backdrop-blur-md"
-                      transition={{ type: "spring", stiffness: 380, damping: 35 }}
+                      layoutId="classic-sidebar-pill"
+                      className="absolute inset-0 rounded-xl -z-10 bg-white/[0.11] border border-white/[0.18] shadow-sm"
+                      transition={{ type: "spring", stiffness: 420, damping: 36 }}
                     />
                   )}
 
@@ -422,24 +403,17 @@ export const Sidebar = memo(function Sidebar() {
                       isWishlist
                         ? "text-amber-400"
                         : isActive
-                        ? "text-foreground"
-                        : "text-white/80 group-hover:text-white"
+                        ? "text-white"
+                        : "text-white/60 group-hover:text-white"
                     )}
                   />
 
-                  <div className="flex flex-col flex-1 min-w-0">
-                    <span className="text-xs lg:text-sm font-bold truncate tracking-tight">
-                      {item.label}
-                    </span>
-                    {item.subtitle && (
-                      <span className="text-[9px] text-white/60 truncate leading-tight font-semibold">
-                        {item.subtitle}
-                      </span>
-                    )}
-                  </div>
+                  <span className="flex-1 truncate tracking-tight">
+                    {item.label}
+                  </span>
 
                   {isWishlist && watchlistCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black shrink-0">
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px] font-bold shrink-0">
                       {watchlistCount > 99 ? "99+" : watchlistCount}
                     </span>
                   )}
@@ -448,129 +422,108 @@ export const Sidebar = memo(function Sidebar() {
             })}
           </nav>
 
-          {/* Install / Download App */}
-          <InstallAppButton />
-
-          {/* Report Issue */}
-          <div className="px-3 py-0.5">
-            <Link
-              href="/contact"
-              className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-white/60 hover:text-[#f59e0b] hover:bg-[#f59e0b]/[0.06] transition-all text-xs font-semibold"
-            >
-              <Bug className="w-4 h-4 shrink-0" />
-              <span>Report Issue</span>
-            </Link>
-          </div>
-
-          {/* Search */}
-          <div className="px-3 py-0.5">
+          {/* Clean, Spacious Bottom Footer: Search -> Account/Login -> Settings -> Admin */}
+          <div className="px-3 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-white/[0.07] flex flex-col gap-1">
+            {/* Search */}
             <Link
               href="/search"
               className={cn(
-                "flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all",
+                "relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm transition-colors duration-150",
                 pathname === "/search"
-                  ? "bg-white/15 text-white font-extrabold border border-white/25"
-                  : "text-white/80 hover:text-white hover:bg-white/[0.06] font-bold"
+                  ? "bg-white/[0.11] border border-white/[0.18] text-white font-bold"
+                  : "text-white/65 font-semibold hover:text-white hover:bg-white/[0.05]"
               )}
             >
-              <Search className="w-4 h-4 shrink-0" />
-              <span className="text-xs">Search</span>
+              <Search className="w-4 h-4 shrink-0 text-white/60" />
+              <span className="truncate">Search</span>
             </Link>
-          </div>
 
-          {/* Login / Account */}
-          <div className="relative pt-2 px-3 pb-1.5 border-t border-white/[0.06]">
+            {/* Account / Log in */}
             {status !== "loading" && (
-              isAuthenticated && user ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setProfileOpen((v) => !v)}
-                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white hover:bg-white/[0.08] transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
+              <div className="relative">
+                {isAuthenticated && user ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setProfileOpen((v) => !v)}
+                      className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-left text-[13px] lg:text-sm font-semibold text-white/85 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer"
+                    >
                       {user.image ? (
                         <img
                           src={user.image}
                           alt={user.name ?? "User"}
-                          className="w-7 h-7 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                          className="w-6 h-6 rounded-full object-cover ring-1 ring-white/20 shrink-0"
                         />
                       ) : (
-                        <div className="p-1 rounded-lg bg-white/10 text-white shrink-0">
-                          <User className="w-4 h-4" />
+                        <div className="w-6 h-6 rounded-full bg-white/10 text-white flex items-center justify-center text-[11px] font-bold shrink-0">
+                          {user.name?.[0]?.toUpperCase() || <User className="w-3.5 h-3.5" />}
                         </div>
                       )}
-                      <span className="text-xs font-extrabold text-white truncate">
-                        {user.name}
-                      </span>
-                    </div>
-                  </button>
-                  {profileOpen && (
-                    <>
-                      <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)} />
-                      <div className="absolute bottom-full left-3 right-3 mb-2 z-50 py-2 rounded-2xl bg-zinc-900 border border-white/15 shadow-2xl shadow-black/90 overflow-hidden">
-                        <div className="px-4 py-2.5 border-b border-white/10">
-                          <p className="text-sm font-extrabold text-white truncate">{user.name}</p>
-                          {user.email && (
-                            <p className="text-xs text-white/60 truncate mt-0.5">{user.email}</p>
-                          )}
-                          {isAdmin && (
-                            <span className="inline-block mt-1 text-[10px] uppercase font-black px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              Admin
-                            </span>
-                          )}
+                      <span className="flex-1 truncate font-bold">{user.name}</span>
+                    </button>
+                    {profileOpen && (
+                      <>
+                        <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)} />
+                        <div className="absolute bottom-full left-0 right-0 mb-2 z-50 py-2 rounded-2xl bg-zinc-900/98 border border-white/15 shadow-2xl shadow-black/90 overflow-hidden">
+                          <div className="px-4 py-2 border-b border-white/10">
+                            <p className="text-xs font-bold text-white truncate">{user.name}</p>
+                            {user.email && (
+                              <p className="text-[11px] text-white/50 truncate mt-0.5">{user.email}</p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              signOut({ callbackUrl: window.location.origin });
+                              setProfileOpen(false);
+                            }}
+                            className="flex items-center gap-2.5 w-full px-4 py-2 text-xs font-bold text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Log out</span>
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            signOut({ callbackUrl: window.location.origin });
-                            setProfileOpen(false);
-                          }}
-                          className="flex items-center gap-2.5 w-full px-4 py-2.5 text-xs font-bold text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-colors cursor-pointer"
-                        >
-                          <LogOut className="w-4 h-4" />
-                          Log out
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => signIn()}
-                  className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-extrabold transition-all shadow-lg shadow-black/30 active:scale-95 cursor-pointer"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Log in</span>
-                </button>
-              )
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => signIn()}
+                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm font-bold text-white/80 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <LogIn className="w-4 h-4 shrink-0 text-primary" />
+                    <span>Log in</span>
+                  </button>
+                )}
+              </div>
             )}
-          </div>
 
-          {/* Settings & Admin (Below Login and Search) */}
-          <div className="px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] space-y-1">
+            <div className="h-px bg-white/[0.06] my-1 mx-2" />
+
+            {/* Settings (below Login & Search) */}
             <Link
               href="/settings"
               className={cn(
-                "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs transition-all",
+                "relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm transition-colors duration-150",
                 pathname === "/settings"
-                  ? "bg-white/15 border border-white/25 text-white font-extrabold"
-                  : "bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.07] text-white/80 hover:text-white font-bold"
+                  ? "bg-white/[0.11] border border-white/[0.18] text-white font-bold"
+                  : "text-white/65 font-semibold hover:text-white hover:bg-white/[0.05]"
               )}
             >
-              <Settings className="w-4 h-4 shrink-0" />
+              <Settings className="w-4 h-4 shrink-0 text-white/60" />
               <span className="truncate">Settings</span>
             </Link>
 
+            {/* Admin (below Settings) */}
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setAdminPanelOpen(true)}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 hover:text-amber-200 font-extrabold text-xs transition-all shadow-sm cursor-pointer group"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm font-semibold text-amber-300/90 hover:text-amber-200 hover:bg-amber-500/10 transition-colors cursor-pointer"
               >
-                <ShieldCheck className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform shrink-0" />
-                <span className="truncate">Admin Panel</span>
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="truncate">Admin</span>
               </button>
             )}
           </div>
@@ -986,4 +939,19 @@ export const Sidebar = memo(function Sidebar() {
       )}
     </>
   );
+});
+
+export function SidebarShellProvider({ children }: { children: ReactNode }) {
+  return (
+    <GlobalSidebarMountedContext.Provider value={true}>
+      <SidebarInner />
+      {children}
+    </GlobalSidebarMountedContext.Provider>
+  );
+}
+
+export const Sidebar = memo(function Sidebar() {
+  const isGlobalMounted = useContext(GlobalSidebarMountedContext);
+  if (isGlobalMounted) return null;
+  return <SidebarInner />;
 });

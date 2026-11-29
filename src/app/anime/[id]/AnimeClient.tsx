@@ -888,7 +888,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   });
   const playerRef = useRef<HTMLDivElement>(null);
   const { settings: siteSettings, updateSettings: updateSiteSettings } = useSiteSettings();
-  const isLegacy = siteSettings.designMode === "legacy";
+  const isInlinePlayer = siteSettings.playerStyle === "inline";
   const episodeView: EpisodeViewMode = siteSettings.animeEpisodeViewMode;
   const activeSeasonWatchedId = String(currentSeasonId || anime?.id || id);
   const {
@@ -2089,7 +2089,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
           setSelectedEp(target);
         }
         if (autoPlay) {
-          if (isLegacy) {
+          if (isInlinePlayer) {
             setPlayingSeason(currentSeasonNumber);
             setPlayingEpisode(target.episodeNum);
             setHasActiveProgress(true);
@@ -2103,7 +2103,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         }
       }
     }
-  }, [episodes, id, isLegacy]);
+  }, [episodes, id, isInlinePlayer]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleSeasonClick = useCallback((season: SeasonInfo | FranchiseNodeItem) => {
@@ -2170,7 +2170,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       }
     } catch {}
 
-    if (isLegacy) {
+    if (isInlinePlayer) {
       const numericMediaId = parseInt(String(anime?.id || id).replace(/\D/g, ""), 10) || 0;
       if (numericMediaId > 0) {
         try {
@@ -2227,7 +2227,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     }
 
     router.push(`/watch/anime/${target}/${ep.episodeNum}${seasonQuery}`);
-  }, [anime, currentSeasonId, currentSeasonNumber, displayPoster, displayTitle, id, isLegacy, markWatchedUpTo, router, siteSettings.autoMarkPreviousWatched, status]);
+  }, [anime, currentSeasonId, currentSeasonNumber, displayPoster, displayTitle, id, isInlinePlayer, markWatchedUpTo, router, siteSettings.autoMarkPreviousWatched, status]);
 
   // ── Episode list conversion ───────────────────────────────────────────────
   const episodeToItem = useCallback((ep: Episode): EpisodeItem => {
@@ -2685,11 +2685,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                 <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-200">{episodeNotice}</div>
               )}
 
-              {/* Legacy Inline Anime Player */}
-              {isLegacy && isPlaying && selectedEp && (
+              {/* Inline Details-Page Anime Player */}
+              {isInlinePlayer && isPlaying && selectedEp && (
                 <div
                   ref={playerRef}
-                  className={`mt-8 select-none ${
+                  className={`mt-8 scroll-mt-20 md:scroll-mt-24 select-none ${
                     isTheaterMode ? "space-y-6" : "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start"
                   }`}
                 >

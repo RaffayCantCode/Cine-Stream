@@ -142,7 +142,7 @@ export default function RootLayout({
             } catch(e) {}
           })();
           (function() {
-            /* Restore saved theme & design mode before first paint to avoid a flash */
+            /* Restore saved theme & navigation layout before first paint to avoid a flash */
             try {
               var THEMES = ['global','glass','oled','cinema','wisteria','solaris'];
               var t = window.localStorage.getItem('cinestream.theme');
@@ -150,8 +150,12 @@ export default function RootLayout({
                 document.documentElement.classList.add('theme-' + t);
               }
               var rawSettings = window.localStorage.getItem('cinestream_site_settings_v1');
-              if (rawSettings && rawSettings.indexOf('"designMode":"legacy"') !== -1) {
-                document.documentElement.classList.add('design-legacy');
+              if (
+                rawSettings &&
+                (rawSettings.indexOf('"navigationStyle":"sidebar"') !== -1 ||
+                  (rawSettings.indexOf('"navigationStyle"') === -1 && rawSettings.indexOf('"designMode":"legacy"') !== -1))
+              ) {
+                document.documentElement.classList.add('nav-sidebar');
               }
             } catch(e) {}
           })();

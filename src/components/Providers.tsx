@@ -5,6 +5,7 @@ import { ReactNode, useEffect, useRef } from "react";
 import { ContentModeProvider } from "@/context/ContentModeContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { WatchlistProvider } from "@/context/WatchlistContext";
+import { SidebarShellProvider } from "@/components/Sidebar";
 
 import { usePathname } from "next/navigation";
 
@@ -140,7 +141,9 @@ export function Providers({ children }: ProvidersProps) {
       <ThemeProvider>
         <WatchlistProvider>
           <ContentModeProvider>
-            {children}
+            <SidebarShellProvider>
+              {children}
+            </SidebarShellProvider>
           </ContentModeProvider>
         </WatchlistProvider>
       </ThemeProvider>

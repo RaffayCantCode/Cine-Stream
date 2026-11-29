@@ -3,10 +3,12 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import type { EpisodeViewMode } from "@/components/episodes/EpisodeViews";
 
-export type DesignMode = "modern" | "legacy";
+export type NavigationStyle = "floating" | "sidebar";
+export type PlayerStyle = "dedicated" | "inline";
 
 export interface SiteSettings {
-  designMode: DesignMode;
+  navigationStyle: NavigationStyle;
+  playerStyle: PlayerStyle;
   episodeViewMode: EpisodeViewMode;
   tvEpisodeViewMode: EpisodeViewMode;
   animeEpisodeViewMode: EpisodeViewMode;
@@ -19,7 +21,8 @@ export const SITE_SETTINGS_KEY = "cinestream_site_settings_v1";
 export const WATCHED_EPISODES_KEY = "cinestream_watched_episodes_v1";
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  designMode: "modern",
+  navigationStyle: "floating",
+  playerStyle: "dedicated",
   episodeViewMode: "grid",
   tvEpisodeViewMode: "grid",
   animeEpisodeViewMode: "grid",
@@ -37,19 +40,32 @@ function isValidViewMode(mode: unknown): mode is EpisodeViewMode {
   return mode === "list" || mode === "grid" || mode === "numbers";
 }
 
-function isValidDesignMode(mode: unknown): mode is DesignMode {
-  return mode === "modern" || mode === "legacy";
+function isValidNavigationStyle(style: unknown): style is NavigationStyle {
+  return style === "floating" || style === "sidebar";
 }
 
-export function applyDesignModeClass(mode: DesignMode): void {
+function isValidPlayerStyle(style: unknown): style is PlayerStyle {
+  return style === "dedicated" || style === "inline";
+}
+
+export function applyNavigationStyleClass(style: NavigationStyle): void {
   if (typeof document === "undefined") return;
-  document.documentElement.classList.toggle("design-legacy", mode === "legacy");
+  document.documentElement.classList.remove("design-legacy");
+  document.documentElement.classList.toggle("nav-sidebar", style === "sidebar");
 }
 
 function normalizeSettingsObject(parsed: any): SiteSettings {
-  const designMode: DesignMode = isValidDesignMode(parsed?.designMode)
-    ? parsed.designMode
-    : DEFAULT_SITE_SETTINGS.designMode;
+  const legacyFallback = parsed?.designMode === "legacy";
+  const navigationStyle: NavigationStyle = isValidNavigationStyle(parsed?.navigationStyle)
+    ? parsed.navigationStyle
+    : legacyFallback
+    ? "sidebar"
+    : DEFAULT_SITE_SETTINGS.navigationStyle;
+  const playerStyle: PlayerStyle = isValidPlayerStyle(parsed?.playerStyle)
+    ? parsed.playerStyle
+    : legacyFallback
+    ? "inline"
+    : DEFAULT_SITE_SETTINGS.playerStyle;
   const fallbackMode: EpisodeViewMode = isValidViewMode(parsed?.episodeViewMode)
     ? parsed.episodeViewMode
     : DEFAULT_SITE_SETTINGS.episodeViewMode;
@@ -61,7 +77,8 @@ function normalizeSettingsObject(parsed: any): SiteSettings {
     : fallbackMode;
 
   return {
-    designMode,
+    navigationStyle,
+    playerStyle,
     episodeViewMode: tvEpisodeViewMode,
     tvEpisodeViewMode,
     animeEpisodeViewMode,
@@ -127,7 +144,7 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   memoryUpdatedAt = now;
 
   if (typeof window !== "undefined") {
-    applyDesignModeClass(next.designMode);
+    applyNavigationStyleClass(next.navigationStyle);
     try {
       localStorage.setItem(
         SITE_SETTINGS_KEY,
@@ -172,7 +189,7 @@ async function syncSiteSettingsWithServer(): Promise<void> {
           const effectiveTs = serverUpdatedAt > 0 ? serverUpdatedAt : Date.now();
           memorySettings = normalized;
           memoryUpdatedAt = effectiveTs;
-          applyDesignModeClass(normalized.designMode);
+          applyNavigationStyleClass(normalized.navigationStyle);
           try {
             localStorage.setItem(
               SITE_SETTINGS_KEY,
@@ -218,18 +235,18 @@ export function useSiteSettings() {
   useEffect(() => {
     const initial = getSiteSettings();
     setSettings(initial);
-    applyDesignModeClass(initial.designMode);
+    applyNavigationStyleClass(initial.navigationStyle);
     void syncSiteSettingsWithServer();
 
     const handleUpdate = () => {
       const latest = getSiteSettings();
       setSettings(latest);
-      applyDesignModeClass(latest.designMode);
+      applyNavigationStyleClass(latest.navigationStyle);
     };
     const handleFocus = () => {
       const latest = getSiteSettings();
       setSettings(latest);
-      applyDesignModeClass(latest.designMode);
+      applyNavigationStyleClass(latest.navigationStyle);
       void syncSiteSettingsWithServer();
     };
     window.addEventListener("cinestream_settings_updated", handleUpdate);

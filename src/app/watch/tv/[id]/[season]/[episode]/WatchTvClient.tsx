@@ -59,7 +59,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
   const { data: session } = useSession();
 
   useEffect(() => {
-    if (getSiteSettings().designMode === "legacy") {
+    if (getSiteSettings().playerStyle === "inline") {
       router.replace(`/tv/${showId}?season=${seasonNumber}&episode=${episodeNumber}&autoplay=1`);
     }
   }, [showId, seasonNumber, episodeNumber, router]);

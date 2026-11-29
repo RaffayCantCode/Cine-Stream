@@ -461,12 +461,12 @@ export function ContinueWatching({ filterType = "all" }: ContinueWatchingProps =
   };
 
   const handlePlay = (item: WatchHistoryItem) => {
-    const isLegacy = getSiteSettings().designMode === "legacy";
+    const isInlinePlayer = getSiteSettings().playerStyle === "inline";
     if (item.mediaType === "movie") {
-      router.push(isLegacy ? `/movie/${item.mediaId}?autoplay=1` : `/watch/movie/${item.mediaId}`);
+      router.push(isInlinePlayer ? `/movie/${item.mediaId}?autoplay=1` : `/watch/movie/${item.mediaId}`);
     } else if (item.mediaType === "anime") {
       const episode = item.episode ?? 1;
-      if (isLegacy) {
+      if (isInlinePlayer) {
         const seasonPart = item.season && item.season > 1 ? `&season=${item.season}` : "";
         router.push(`/anime/${item.mediaId}?episode=${episode}${seasonPart}&autoplay=1`);
       } else {
@@ -477,7 +477,7 @@ export function ContinueWatching({ filterType = "all" }: ContinueWatchingProps =
       const season = item.season ?? 1;
       const episode = item.episode ?? 1;
       router.push(
-        isLegacy
+        isInlinePlayer
           ? `/tv/${item.mediaId}?season=${season}&episode=${episode}&autoplay=1`
           : `/watch/tv/${item.mediaId}/${season}/${episode}`
       );

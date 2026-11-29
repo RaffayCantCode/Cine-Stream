@@ -264,11 +264,11 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
     }
   }
 
-  // Direct watch link (routes to inline detail player in Legacy mode, or dedicated /watch page in Modern mode)
+  // Direct watch link (routes to inline details-page player or dedicated /watch page)
   const { settings: siteSettings } = useSiteSettings();
-  const isLegacy = siteSettings.designMode === "legacy";
+  const isInlinePlayer = siteSettings.playerStyle === "inline";
   let watchLink = link;
-  if (isLegacy) {
+  if (isInlinePlayer) {
     if (anilistId || item.media_type === "anime") {
       const animeId = anilistId || item.id;
       watchLink = `/anime/${animeId}?autoplay=1`;

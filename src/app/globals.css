@@ -943,16 +943,22 @@ main.reader-stage {
   animation: capsule-in-down 0.2s ease-out both;
 }
 
-/* Legacy Design Mode Desktop Left Sidebar Offset */
+/* Classic Sidebar Desktop Offset & Smooth Transition Veil Alignment */
 @media (min-width: 768px) {
-  html.design-legacy body:has(aside[data-legacy-sidebar="true"]) {
+  html.nav-sidebar body:has(aside[data-classic-sidebar="true"]) {
     padding-left: 14rem;
+  }
+  html.nav-sidebar body:has(aside[data-classic-sidebar="true"]) .animate-page-veil {
+    left: 14rem;
   }
 }
 
 @media (min-width: 1024px) {
-  html.design-legacy body:has(aside[data-legacy-sidebar="true"]) {
+  html.nav-sidebar body:has(aside[data-classic-sidebar="true"]) {
     padding-left: 16rem;
+  }
+  html.nav-sidebar body:has(aside[data-classic-sidebar="true"]) .animate-page-veil {
+    left: 16rem;
   }
 }
 
