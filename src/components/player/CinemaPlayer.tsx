@@ -163,31 +163,68 @@ export function CinemaPlayer({
 
 
 
-  // Popups state (matching screenshots 2 & 3)
+  // Popups & Top-Center Dynamic Island state
   const [showEpisodeCarousel, setShowEpisodeCarousel] = useState(false);
   const [showServerMenu, setShowServerMenu] = useState(false);
   const [playerMode, setPlayerMode] = useState<"native" | "iframe">(isAnime ? "iframe" : "native");
-  const [showTopBar, setShowTopBar] = useState(true);
-  const [showDropdownMenu, setShowDropdownMenu] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [islandOpen, setIslandOpen] = useState(false);
+  const islandRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchAutoHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Close dropdown on outside click
+  const cancelIslandTimers = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (touchAutoHideRef.current) {
+      clearTimeout(touchAutoHideRef.current);
+      touchAutoHideRef.current = null;
+    }
+  }, []);
+
+  const openIslandHover = useCallback(() => {
+    cancelIslandTimers();
+    setIslandOpen(true);
+  }, [cancelIslandTimers]);
+
+  const scheduleIslandClose = useCallback(() => {
+    cancelIslandTimers();
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setIslandOpen(false);
+    }, 260);
+  }, [cancelIslandTimers]);
+
+  const scheduleTouchAutoHide = useCallback(() => {
+    if (touchAutoHideRef.current) {
+      clearTimeout(touchAutoHideRef.current);
+    }
+    touchAutoHideRef.current = setTimeout(() => {
+      touchAutoHideRef.current = null;
+      setIslandOpen(false);
+    }, 4500);
+  }, []);
+
+  // Clean up timers on unmount
+  useEffect(() => cancelIslandTimers, [cancelIslandTimers]);
+
+  // Close island on outside click/tap (for mobile & keyboard-opened states)
   useEffect(() => {
-    if (!showDropdownMenu) return;
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        const target = e.target as HTMLElement;
-        if (target?.closest?.('[data-menu-toggle]')) return;
-        setShowDropdownMenu(false);
+    if (!islandOpen || showServerMenu || showEpisodeCarousel) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (islandRef.current && !islandRef.current.contains(e.target as Node)) {
+        cancelIslandTimers();
+        setIslandOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("touchstart", handleClickOutside);
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside, { passive: true });
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("touchstart", handleClickOutside);
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
     };
-  }, [showDropdownMenu]);
+  }, [islandOpen, showServerMenu, showEpisodeCarousel, cancelIslandTimers]);
 
   // Reload Source state
   const [reloadKey, setReloadKey] = useState(0);
@@ -256,30 +293,15 @@ export function CinemaPlayer({
   }, []);
 
   const handleToggleTopBar = useCallback(() => {
-    setShowTopBar((prev) => {
+    cancelIslandTimers();
+    setIslandOpen((prev) => {
       if (prev) {
         setShowEpisodeCarousel(false);
         setShowServerMenu(false);
       }
       return !prev;
     });
-  }, []);
-
-  const handleMenuButtonClick = useCallback(() => {
-    // On desktop / tablet (>= 640px), pressing the menu button shows the top bar fully again
-    if (typeof window !== "undefined" && window.innerWidth >= 640) {
-      setShowTopBar(true);
-      setShowDropdownMenu(false);
-    } else {
-      // On mobile (< 640px), toggle controls dropdown
-      setShowDropdownMenu((prev) => !prev);
-    }
-  }, []);
-
-  // Vidy (Source 1) and VidRift ship controls in the top-right corner, which would
-  // cover/hide the floating menu button, so the button renders on the top-left
-  // when either is the active source.
-  const menuOnLeft = activeServer.type === "vidy" || activeServer.type === "vidrift";
+  }, [cancelIslandTimers]);
 
   const broadcastFullscreenState = useCallback((state?: boolean) => {
     const doc = document as any;
@@ -946,250 +968,136 @@ export function CinemaPlayer({
         )}
       </main>
 
-      {/* ── Top Bar: Single Site Control Layer (Floating Overlay on tablet/desktop when showTopBar is true: z-50) ── */}
-      {showTopBar && (
-        <header className="hidden sm:flex absolute top-0 inset-x-0 h-12 z-50 px-2.5 sm:px-4 items-center justify-between bg-gradient-to-b from-black/80 via-black/45 to-transparent border-b border-white/[0.06] backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 pointer-events-auto">
-          {/* Left: Back / Exit Button */}
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href={metadata.backUrl}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/15 active:scale-95 text-white/90 font-semibold text-[11px] border border-white/10 backdrop-blur-sm transition-all cursor-pointer shrink-0 group"
-              title="Back to Details"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-              <span className="hidden sm:inline">Back</span>
-            </Link>
-          </div>
-
-          {/* Center: Title & Episode Subtitle & Source Badge */}
-          <div className="flex flex-col items-center text-center max-w-[38%] sm:max-w-[52%] truncate px-2 leading-tight">
-            <div className="flex items-center justify-center gap-1.5 max-w-full">
-              <h2 className="text-[11px] sm:text-xs md:text-sm font-bold text-white/95 tracking-tight drop-shadow-md truncate">
-                {metadata.title}
-              </h2>
-              <span className="px-1.5 py-0.5 rounded-full bg-primary/15 text-primary/90 border border-primary/20 text-[9px] sm:text-[10px] font-bold uppercase tracking-wide shrink-0">
-                {activeServer.name || "Source 1"}
-              </span>
-            </div>
-            <span className="text-[9px] sm:text-[10px] text-white/50 font-medium drop-shadow-sm truncate">
-              {isAnime && metadata.episode
-                ? `Episode ${metadata.episode}${metadata.episodeTitle ? ` • ${metadata.episodeTitle}` : ""}`
-                : metadata.season && metadata.episode
-                ? `S${metadata.season} E${metadata.episode}${metadata.episodeTitle ? ` • ${metadata.episodeTitle}` : ""}`
-                : metadata.year || ""}
-            </span>
-          </div>
-
-          {/* Right: Site Control Actions */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {/* Episode selection (if TV/Anime with episodes) */}
-            {seasons && seasons.length > 0 && (
-              <button
-                onClick={() => {
-                  setShowEpisodeCarousel(!showEpisodeCarousel);
-                  setShowServerMenu(false);
-                }}
-                className={`px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  showEpisodeCarousel
-                    ? "bg-white text-black shadow-md"
-                    : "bg-white/[0.08] hover:bg-white/15 text-white/90 border border-white/10 backdrop-blur-sm"
-                }`}
-                title="Episode List"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Episodes</span>
-              </button>
-            )}
-
-            {/* Sources selection */}
-            <button
-              onClick={() => {
-                setShowServerMenu(!showServerMenu);
-                setShowEpisodeCarousel(false);
-              }}
-              className={`px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                showServerMenu
-                  ? "bg-white text-black shadow-md"
-                  : "bg-white/[0.08] hover:bg-white/15 text-white/90 border border-white/10 backdrop-blur-sm"
-              }`}
-              title="Switch Source"
-            >
-              <Cloud className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Sources</span>
-            </button>
-
-            {/* Reload Source Button */}
-            <button
-              onClick={handleReloadSource}
-              disabled={isReloading}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer bg-white/[0.08] hover:bg-white/15 text-white/90 border border-white/10 backdrop-blur-sm active:scale-95 disabled:opacity-60"
-              title="Reload Current Source"
-            >
-              <RotateCcw className={`w-3.5 h-3.5 ${isReloading ? "animate-spin text-primary" : ""}`} />
-              <span className="hidden lg:inline">{isReloading ? "Reloading..." : "Reload"}</span>
-            </button>
-
-            {/* Fullscreen Toggle Button */}
-            <button
-              onClick={toggleFullscreen}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer bg-white/[0.08] hover:bg-white/15 text-white/90 border border-white/10 backdrop-blur-sm active:scale-95"
-              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-            >
-              {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
-            </button>
-
-            {/* Hide Top Bar Button */}
-            <button
-              onClick={handleToggleTopBar}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer bg-white/[0.12] hover:bg-white/20 active:scale-95 text-white/90 border border-white/15 backdrop-blur-sm shrink-0 group"
-              title="Hide Top Bar (Press M to toggle)"
-            >
-              <ChevronUp className="w-3.5 h-3.5 text-white/90 group-hover:-translate-y-0.5 transition-transform" />
-              <span className="hidden sm:inline tracking-wide">Hide</span>
-            </button>
-          </div>
-        </header>
-      )}
-
-      {/* ── Floating Top-Right Menu Button ──
-          Mobile: Always visible, toggles controls dropdown
-          Desktop: Visible ONLY when top bar is hidden, clicking it restores the top bar fully ── */}
-      <div className={`absolute top-3 ${menuOnLeft ? "left-3" : "right-3"} z-50 pointer-events-auto ${showTopBar ? "sm:hidden" : ""}`}>
-        <button
-          data-menu-toggle="true"
-          onClick={handleMenuButtonClick}
-          className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-zinc-950/85 hover:bg-zinc-900/95 active:scale-95 text-white font-bold text-xs border border-white/20 backdrop-blur-xl shadow-2xl transition-all duration-200 cursor-pointer group hover:ring-2 hover:ring-primary/40 hover:scale-105"
-          title={showTopBar ? "Menu" : "Show Controls & Top Bar"}
-        >
-          {showDropdownMenu ? (
-            <X className="w-4 h-4 text-primary" />
-          ) : (
-            <Menu className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
-          )}
-          <span className="text-[11px] font-extrabold tracking-wide text-white/90">
-            {showDropdownMenu ? "Close" : "Menu"}
-          </span>
-        </button>
-
-        {/* Floating Dropdown Menu Popover (Mobile Only) */}
-        {showDropdownMenu && (
+      {/* ── Top-Center Dynamic Island Control Pill ──
+          Always centered at the top edge (never collides with top-left or top-right embed controls).
+          Desktop: Hover to expand smoothly, auto-collapses when pointer leaves (with flicker-proof delay).
+          Mobile/Touch: Tap the notch to expand, tap outside / X / or auto-hides after 4.5s. */}
+      {(() => {
+        const isIslandExpanded = islandOpen || showServerMenu || showEpisodeCarousel;
+        return (
           <div
-            ref={dropdownRef}
-            className={`sm:hidden absolute top-12 ${menuOnLeft ? "left-0" : "right-0"} w-72 sm:w-80 max-h-[85vh] overflow-y-auto rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-2xl shadow-2xl p-3 space-y-2.5 animate-in fade-in zoom-in-95 duration-150 z-50 text-white select-none custom-scrollbar`}
+            ref={islandRef}
+            onPointerEnter={(e) => {
+              if (e.pointerType === "mouse") openIslandHover();
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === "mouse" && !showServerMenu && !showEpisodeCarousel) {
+                scheduleIslandClose();
+              }
+            }}
+            className={`absolute top-0 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center pointer-events-auto select-none ${
+              isIslandExpanded ? "pt-2.5 pb-4 px-5" : "pt-1.5 pb-3 px-6"
+            }`}
           >
-            {/* Media Title & Current Info */}
-            <div className="px-2.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08]">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-black truncate text-white">{metadata.title}</h3>
-                <span className="px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30 text-[9px] font-black uppercase shrink-0">
-                  {activeServer.name || "Source 1"}
-                </span>
-              </div>
-              <p className="text-[10px] text-white/60 font-semibold truncate mt-0.5">
-                {isAnime && metadata.episode
-                  ? `Episode ${metadata.episode}${metadata.episodeTitle ? ` • ${metadata.episodeTitle}` : ""}`
-                  : metadata.season && metadata.episode
-                  ? `S${metadata.season} E${metadata.episode}${metadata.episodeTitle ? ` • ${metadata.episodeTitle}` : ""}`
-                  : metadata.year || ""}
-              </p>
-            </div>
-
-            {/* Primary Top Action Buttons: Back & Fullscreen */}
-            <div className="grid grid-cols-2 gap-1.5">
-              <Link
-                href={metadata.backUrl}
-                onClick={() => setShowDropdownMenu(false)}
-                className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-bold transition-all border border-white/10 text-white cursor-pointer"
-                title="Back to Details"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back</span>
-              </Link>
-
+            {!isIslandExpanded ? (
               <button
                 type="button"
-                onClick={() => {
-                  toggleFullscreen();
-                  setShowDropdownMenu(false);
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cancelIslandTimers();
+                  setIslandOpen(true);
+                  scheduleTouchAutoHide();
                 }}
-                className="flex items-center justify-center gap-1.5 p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-bold transition-all border border-white/10 text-white cursor-pointer"
-                title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+                aria-label="Open player controls"
+                title="Player Controls (Hover or press M)"
+                className="group flex items-center gap-2 h-7 px-3.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-xl shadow-[0_6px_24px_rgba(0,0,0,0.65)] opacity-55 hover:opacity-100 active:scale-95 transition-all duration-200 cursor-pointer touch-manipulation"
               >
-                {isFullscreen ? <Minimize className="w-4 h-4 text-amber-400" /> : <Maximize className="w-4 h-4 text-sky-400" />}
-                <span>{isFullscreen ? "Exit Full" : "Fullscreen"}</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" />
+                <span className="text-[10px] font-extrabold tracking-wider uppercase text-white/90 whitespace-nowrap">
+                  {activeServer.name || "Source 1"}
+                </span>
+                <span className="w-4 h-[2.5px] rounded-full bg-white/40 group-hover:bg-white/80 transition-colors shrink-0" />
               </button>
-            </div>
+            ) : (
+              <div
+                className="flex items-center gap-1 sm:gap-1.5 p-1.5 rounded-full bg-zinc-950/90 border border-white/15 backdrop-blur-2xl shadow-[0_18px_48px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 max-w-[calc(100vw-1rem)]"
+              >
+                {/* Back Button */}
+                <Link
+                  href={metadata.backUrl}
+                  className="flex items-center gap-1.5 h-9 sm:h-8 px-3 sm:px-3.5 rounded-full bg-white/[0.08] hover:bg-white/15 active:scale-95 text-white/95 font-bold text-xs border border-white/10 transition-all cursor-pointer shrink-0 group touch-manipulation"
+                  title="Back to Details"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+                  <span>Back</span>
+                </Link>
 
-            {/* Interactive Player Controls */}
-            <div className="space-y-1.5 pt-1 border-t border-white/10">
-              {/* Episodes Drawer (if TV/Anime) */}
-              {seasons && seasons.length > 0 && (
+                <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+                {/* Sources Popup Button */}
                 <button
                   type="button"
                   onClick={() => {
-                    setShowEpisodeCarousel(true);
-                    setShowServerMenu(false);
-                    setShowDropdownMenu(false);
+                    cancelIslandTimers();
+                    setShowServerMenu((prev) => !prev);
+                    setShowEpisodeCarousel(false);
                   }}
-                  className={`w-full flex items-center justify-between p-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                    showEpisodeCarousel
-                      ? "bg-white text-black border-white"
-                      : "bg-white/10 hover:bg-white/20 text-white border-white/10"
+                  className={`flex items-center gap-1.5 h-9 sm:h-8 px-3 sm:px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 touch-manipulation active:scale-95 ${
+                    showServerMenu
+                      ? "bg-white text-black shadow-md"
+                      : "bg-white/[0.08] hover:bg-white/15 text-white/95 border border-white/10"
                   }`}
+                  title="Switch Source"
                 >
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-indigo-400" />
-                    <span>Episodes</span>
-                  </div>
-                  <span className="text-[10px] opacity-70">
-                    {metadata.season ? `S${metadata.season}` : ""} {metadata.episode ? `Ep ${metadata.episode}` : ""}
-                  </span>
-                </button>
-              )}
-
-              {/* Sources Switcher */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowServerMenu(true);
-                  setShowEpisodeCarousel(false);
-                  setShowDropdownMenu(false);
-                }}
-                className={`w-full flex items-center justify-between p-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                  showServerMenu
-                    ? "bg-white text-black border-white"
-                    : "bg-white/10 hover:bg-white/20 text-white border-white/10"
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-emerald-400" />
+                  <Cloud className={`w-3.5 h-3.5 ${showServerMenu ? "text-black" : "text-emerald-400"}`} />
                   <span>Sources</span>
-                </div>
-                <span className="text-[10px] text-primary font-bold">
-                  {activeServer.name || "Source 1"}
-                </span>
-              </button>
+                </button>
 
-              {/* Reload Source */}
-              <button
-                type="button"
-                onClick={() => {
-                  handleReloadSource();
-                }}
-                disabled={isReloading}
-                className="w-full flex items-center justify-between p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-bold transition-all border border-white/10 text-white cursor-pointer disabled:opacity-60"
-              >
-                <div className="flex items-center gap-2">
-                  <RotateCcw className={`w-4 h-4 ${isReloading ? "animate-spin text-primary" : "text-sky-400"}`} />
-                  <span>{isReloading ? "Reloading..." : "Reload Player"}</span>
-                </div>
-                <span className="text-[10px] text-white/50">Refresh</span>
-              </button>
+                {/* Episodes Button (only for TV Shows & Anime) */}
+                {seasons && seasons.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelIslandTimers();
+                      setShowEpisodeCarousel((prev) => !prev);
+                      setShowServerMenu(false);
+                    }}
+                    className={`flex items-center gap-1.5 h-9 sm:h-8 px-3 sm:px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 touch-manipulation active:scale-95 ${
+                      showEpisodeCarousel
+                        ? "bg-white text-black shadow-md"
+                        : "bg-white/[0.08] hover:bg-white/15 text-white/95 border border-white/10"
+                    }`}
+                    title="Episode List"
+                  >
+                    <Layers className={`w-3.5 h-3.5 ${showEpisodeCarousel ? "text-black" : "text-indigo-400"}`} />
+                    <span>Episodes</span>
+                  </button>
+                )}
 
-            </div>
+                {/* Reload Source Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleReloadSource();
+                    scheduleTouchAutoHide();
+                  }}
+                  disabled={isReloading}
+                  className="flex items-center gap-1.5 h-9 sm:h-8 px-3 sm:px-3.5 rounded-full text-xs font-bold bg-white/[0.08] hover:bg-white/15 text-white/95 border border-white/10 transition-all cursor-pointer shrink-0 touch-manipulation active:scale-95 disabled:opacity-60"
+                  title="Reload Current Source"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${isReloading ? "animate-spin text-primary" : "text-sky-400"}`} />
+                  <span className="hidden xs:inline">{isReloading ? "Reloading" : "Reload"}</span>
+                </button>
+
+                {/* Mobile quick-dismiss X button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelIslandTimers();
+                    setShowServerMenu(false);
+                    setShowEpisodeCarousel(false);
+                    setIslandOpen(false);
+                  }}
+                  aria-label="Collapse controls"
+                  className="sm:hidden flex items-center justify-center w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/15 text-white/70 hover:text-white transition-all cursor-pointer shrink-0 touch-manipulation active:scale-90"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* ── Modal Backdrops ── */}
       {(showEpisodeCarousel || showServerMenu) && (
@@ -1198,6 +1106,7 @@ export function CinemaPlayer({
           onClick={() => {
             setShowEpisodeCarousel(false);
             setShowServerMenu(false);
+            setIslandOpen(false);
           }}
         />
       )}
@@ -1445,23 +1354,26 @@ export function CinemaPlayer({
         </div>
       )}
 
-      {/* ── Floating Server Selection Popup ── */}
+      {/* ── Centered Stream Sources Popup ── */}
       {showServerMenu && (
-        <div className="fixed top-14 right-3 sm:right-8 z-50 w-72 sm:w-80 max-h-[calc(100dvh-5rem)] overflow-y-auto bg-[#18181b]/95 border border-white/15 rounded-2xl p-4 shadow-[0_25px_60px_rgba(0,0,0,0.95)] backdrop-blur-2xl animate-fade-in space-y-3">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-5.5rem)] overflow-y-auto bg-[#141418]/95 border border-white/15 rounded-2xl p-4 shadow-[0_25px_70px_rgba(0,0,0,0.95)] backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-150 space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Server className="w-3.5 h-3.5 text-primary" />
-              <h4 className="text-xs font-extrabold text-white">Stream Sources</h4>
+              <h4 className="text-xs font-extrabold text-white tracking-wide">Stream Sources</h4>
             </div>
             <button
-              onClick={() => setShowServerMenu(false)}
-              className="text-white/50 hover:text-white transition-colors cursor-pointer p-0.5"
+              onClick={() => {
+                setShowServerMenu(false);
+                setIslandOpen(false);
+              }}
+              className="text-white/50 hover:text-white transition-colors cursor-pointer p-1 rounded-lg hover:bg-white/10"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
             {servers.map((server, idx) => {
               const currentKey = activeServer.key || activeServer.type;
               const serverKey = server.key || server.type;
@@ -1489,6 +1401,7 @@ export function CinemaPlayer({
                   onClick={() => {
                     onSelectServer(server);
                     setShowServerMenu(false);
+                    setIslandOpen(false);
                   }}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs font-bold transition-all cursor-pointer ${
                     isActive
