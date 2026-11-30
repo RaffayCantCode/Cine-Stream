@@ -942,21 +942,6 @@ export function CinemaPlayer({
           }}
         />
 
-        {/* ── Transparent Source Fullscreen Click Interceptor ──
-            Positioned over the bottom-right corner where video players (Megaplay, Vidnest, Embedmaster, etc.)
-            render their fullscreen button. Catches clicks with native user activation, triggering container
-            fullscreen so Cine-Stream's top bar and menu button are always visible on all sources. */}
-        <button
-          type="button"
-          aria-label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-          title={isFullscreen ? "Exit Fullscreen (Press F)" : "Fullscreen (Press F)"}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleFullscreen();
-          }}
-          className="absolute bottom-0 right-0 w-12 h-12 sm:w-14 sm:h-14 z-30 cursor-pointer bg-transparent hover:bg-white/[0.04] active:bg-white/10 transition-colors focus:outline-none touch-manipulation"
-        />
-
         {/* Reloading Source Floating Feedback */}
         {isReloading && (
           <div className="absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-black/90 border border-white/20 backdrop-blur-md text-xs font-bold text-white flex items-center gap-2 shadow-2xl animate-fade-in pointer-events-none">
