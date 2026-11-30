@@ -115,14 +115,16 @@ function SettingRow({
   title,
   description,
   children,
+  className,
 }: {
   icon?: ReactNode;
   title: string;
   description: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className={cn("py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4", className)}>
       <div className="flex items-start sm:items-center gap-3.5 min-w-0">
         {icon && (
           <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-white/80 shrink-0">
@@ -460,31 +462,37 @@ export default function SettingsPage() {
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
               Design
             </h2>
-            <p className="text-xs sm:text-sm text-white/55 mt-1">
+            <p className="hidden md:block text-xs sm:text-sm text-white/55 mt-1">
               Mix and match navigation layout and media player placement independently.
+            </p>
+            <p className="md:hidden text-xs sm:text-sm text-white/55 mt-1">
+              Choose whether the media player opens on its own page or inside the details page.
             </p>
           </div>
 
-          <div className="mt-6 divide-y divide-white/[0.07]">
-            {/* Navigation / Sidebar Setting */}
-            <SettingRow
-              icon={<PanelLeft className="w-4 h-4 text-white/75" />}
-              title="Sidebar & Navigation"
-              description="Use Full Page floating menus or pin the Classic Sidebar along the left edge."
-            >
-              <SegmentedPillToggle
-                ariaLabel="Sidebar & Navigation Style"
-                value={settings.navigationStyle}
-                options={navigationStyleOptions}
-                onChange={(style) => updateSettings({ navigationStyle: style })}
-              />
-            </SettingRow>
+          <div className="mt-6 md:divide-y md:divide-white/[0.07]">
+            {/* Navigation / Sidebar Setting (Desktop only — mobile has no left sidebar) */}
+            <div className="hidden md:block">
+              <SettingRow
+                icon={<PanelLeft className="w-4 h-4 text-white/75" />}
+                title="Sidebar & Navigation"
+                description="Use Full Page floating menus or pin the Classic Sidebar along the left edge."
+              >
+                <SegmentedPillToggle
+                  ariaLabel="Sidebar & Navigation Style"
+                  value={settings.navigationStyle}
+                  options={navigationStyleOptions}
+                  onChange={(style) => updateSettings({ navigationStyle: style })}
+                />
+              </SettingRow>
+            </div>
 
             {/* Media Player Placement Setting */}
             <SettingRow
               icon={<MonitorPlay className="w-4 h-4 text-white/75" />}
               title="Media Player"
               description="Open a dedicated full-screen Player Page or watch directly inside the movie/series Details Page."
+              className="pt-0 md:pt-5"
             >
               <SegmentedPillToggle
                 ariaLabel="Media Player Style"

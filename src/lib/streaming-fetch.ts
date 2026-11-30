@@ -10,19 +10,19 @@ interface StreamingAPIConfig {
 const STREAMING_APIS: StreamingAPIConfig[] = [
   {
     name: "Source 1",
-    baseUrl: "https://embedmaster.link",
-    type: "embedmaster",
-    quality: "Best",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://embedmaster.link",
-  },
-  {
-    name: "Source 2",
     baseUrl: "https://www.vidy.st",
     type: "vidy",
     quality: "Best",
     supportsNativeFullscreen: true,
     healthCheckUrl: "https://www.vidy.st",
+  },
+  {
+    name: "Source 2",
+    baseUrl: "https://embedmaster.link",
+    type: "embedmaster",
+    quality: "Best",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://embedmaster.link",
   },
   {
     name: "Source 3",

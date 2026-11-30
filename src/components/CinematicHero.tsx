@@ -244,7 +244,7 @@ export function CinematicHero({
           return;
         }
 
-        if (data.event === "infoDelivery" && data.info) {
+        if ((data.event === "infoDelivery" || data.event === "initialDelivery") && data.info) {
           const info = data.info;
 
           if (info.playerState !== undefined) {
@@ -275,8 +275,14 @@ export function CinematicHero({
               setCurrentTime(info.currentTime);
             }
           }
-          if (info.duration !== undefined && typeof info.duration === "number" && info.duration > 0) {
-            setDuration(info.duration);
+          const reportedDuration =
+            typeof info.duration === "number" && info.duration > 0
+              ? info.duration
+              : typeof info.videoData?.duration === "number" && info.videoData.duration > 0
+                ? info.videoData.duration
+                : 0;
+          if (reportedDuration > 0) {
+            setDuration(reportedDuration);
           }
         }
       } catch (e) {}
@@ -339,6 +345,8 @@ export function CinematicHero({
 
   // Init trailer id and handle fallbacks
   useEffect(() => {
+    setDuration(0);
+    setCurrentTime(0);
     if (trailerId) {
       fallbackIndexRef.current = -1;
       setActiveTrailerId(trailerId);
@@ -511,6 +519,12 @@ export function CinematicHero({
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
               <iframe
                 ref={iframeRef}
+                onLoad={() => {
+                  iframeRef.current?.contentWindow?.postMessage(
+                    JSON.stringify({ event: "listening", id: 1 }),
+                    "*"
+                  );
+                }}
                 src={`https://www.youtube-nocookie.com/embed/${activeTrailerId}?autoplay=1&mute=${isMuted ? 1 : 0}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : ''}&widgetid=1&loop=0&vq=hd1080&hd=1`}
                 className="absolute top-1/2 left-1/2 w-[100vw] h-[56.25vw] min-h-full min-w-[177.78%] -translate-x-1/2 -translate-y-1/2"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"

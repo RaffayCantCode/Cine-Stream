@@ -166,6 +166,8 @@ const SidebarInner = memo(function SidebarInner() {
   }, [theme, currentTheme]);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const mobileAccountButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileAccountSheetRef = useRef<HTMLDivElement>(null);
 
   // Close menus on route change
   useEffect(() => {
@@ -188,7 +190,11 @@ const SidebarInner = memo(function SidebarInner() {
   // Click outside to close capsules
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideDesktop = containerRef.current?.contains(target) ?? false;
+      const insideMobileButton = mobileAccountButtonRef.current?.contains(target) ?? false;
+      const insideMobileSheet = mobileAccountSheetRef.current?.contains(target) ?? false;
+      if (!insideDesktop && !insideMobileButton && !insideMobileSheet) {
         setMenuOpen(false);
         setAccountOpen(false);
       }
@@ -799,6 +805,7 @@ const SidebarInner = memo(function SidebarInner() {
 
           {/* Mobile Account Button */}
           <button
+            ref={mobileAccountButtonRef}
             type="button"
             onClick={() => setAccountOpen((prev) => !prev)}
             style={accountOpen ? themeNavStyles.triggerActiveStyle : themeNavStyles.triggerIdleStyle}
@@ -832,6 +839,7 @@ const SidebarInner = memo(function SidebarInner() {
       {/* ── Mobile Account Dropdown Sheet ── */}
       {accountOpen && (
         <div
+          ref={mobileAccountSheetRef}
           style={themeNavStyles.capsuleStyle}
           className={cn(
             "md:hidden fixed top-[calc(3.75rem+env(safe-area-inset-top))] right-3 z-[65] w-56 rounded-2xl backdrop-blur-2xl border p-3 shadow-2xl space-y-1.5 animate-capsule-in-down",
