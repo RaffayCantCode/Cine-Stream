@@ -29,6 +29,7 @@ import {
   animeEpisodesCacheKey,
   animeMetaCacheKey,
   animeMetaUrl,
+  getAnimePreview,
   getInFlightAnimePreload,
 } from "@/lib/anime-cache";
 import type { SeasonInfo } from "@/lib/anime-fetch";
@@ -353,8 +354,8 @@ function readCachedAnimeMeta(id: string, initialData?: any): CachedAnimeMetaResu
     if (p._cachedAt) {
       const age = Date.now() - p._cachedAt;
       const maxAge = (p.data.anime?.status || "").toUpperCase().includes("RELEASING")
-        ? 2 * 60 * 1000
-        : 5 * 60 * 1000;
+        ? 30 * 60 * 1000
+        : 2 * 60 * 60 * 1000;
       if (age >= maxAge) {
         sessionStorage.removeItem(animeMetaCacheKey(id));
         return null;
@@ -810,6 +811,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
 
   if (!initSnapshotRef.current) {
     const meta = readCachedAnimeMeta(id, initialData);
+    const preview = !meta?.anime ? getAnimePreview(id) : null;
     const metaNodes = meta?.franchiseNodes?.length
       ? meta.franchiseNodes
       : initialData?.franchiseNodes;
@@ -824,13 +826,13 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       typeof window !== "undefined" && id && meta?.anime
         ? readCachedSeasonEpisodes(id, targetSeasonId)
         : null;
-    const seededFromMeta = meta?.anime?.coverColor
-      ? buildPaletteFromColor(meta.anime.coverColor)
+    const seededFromMeta = (meta?.anime?.coverColor || preview?.coverColor)
+      ? buildPaletteFromColor(meta?.anime?.coverColor || preview?.coverColor)
       : null;
     const cachedPalette =
       typeof window !== "undefined" && id ? getCachedCoverPalette(id) : null;
     initSnapshotRef.current = {
-      meta,
+      meta: meta || (preview ? { anime: preview as AnimeDetail, franchiseNodes: [], openedSeasonId: id } : null),
       targetSeasonId,
       episodesData,
       palette: cachedPalette || seededFromMeta,
@@ -843,7 +845,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     () => mountSnapshot.meta?.anime || null
   );
   const [settledMetaId, setSettledMetaId] = useState<string | null>(() =>
-    mountSnapshot.meta?.anime ? id : null
+    mountSnapshot.meta?.anime && !(mountSnapshot.meta.anime as any)._isPreviewSeed ? id : null
   );
   const [isLoading, setIsLoading] = useState(() => !mountSnapshot.meta?.anime);
 
@@ -1671,8 +1673,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       setSeasonTotalEpisodes(null);
 
       const nextCachedMeta = readCachedAnimeMeta(id, initialForRoute);
+      const nextPreview = !nextCachedMeta?.anime ? getAnimePreview(id) : null;
       const nextPalette = getCachedCoverPalette(id) ||
-        (nextCachedMeta?.anime?.coverColor ? buildPaletteFromColor(nextCachedMeta.anime.coverColor) : null);
+        ((nextCachedMeta?.anime?.coverColor || nextPreview?.coverColor)
+          ? buildPaletteFromColor(nextCachedMeta?.anime?.coverColor || nextPreview?.coverColor)
+          : null);
 
       setSelectedEp(null);
       setIsPlaying(false);
@@ -1709,6 +1714,24 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
           nextPalette
             ? { id, palette: nextPalette, ready: true }
             : { id, palette: buildPaletteFromSeed(`${id}|${nextCachedMeta.anime.name || ""}`), ready: false }
+        );
+      } else if (nextPreview) {
+        animeRef.current = nextPreview as AnimeDetail;
+        animeStatusRef.current = nextPreview.status || null;
+        setAnime(nextPreview as AnimeDetail);
+        setSettledMetaId(null);
+        setIsLoading(false);
+        setEpisodes([]);
+        setSettledEpisodesId(null);
+        setEpisodesLoading(true);
+        setSeasonOverview(null);
+        setFranchiseNodes([]);
+        franchiseNodesRef.current = [];
+        setCurrentSeasonId(id);
+        setPaletteState(
+          nextPalette
+            ? { id, palette: nextPalette, ready: true }
+            : { id, palette: buildPaletteFromSeed(`${id}|${nextPreview.name || ""}`), ready: false }
         );
       } else {
         animeRef.current = null;
@@ -1774,6 +1797,18 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
           },
         };
       }
+
+      // Speculatively start fetching episodes for the current route/query seasonId
+      // in parallel with /meta so we break the sequential meta -> episodes waterfall.
+      const initialSearch = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const speculativeSeasonId = initialSearch?.get("seasonId") || String(id);
+      const previewHints = getAnimePreview(id);
+      const earlyEpisodesPromise = !metaData && !cachedSeasonEps?.episodes?.length
+        ? loadSeasonEpisodes(speculativeSeasonId, false, {
+            seasonName: previewHints?.name,
+            totalEpisodes: previewHints?.totalEpisodes,
+          }).catch(() => {})
+        : null;
 
       if (!metaData) {
         try {
@@ -1913,19 +1948,22 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         }
       });
 
-      const episodesPromise = loadSeasonEpisodes(
-        targetSeason?.id || targetSeasonId,
-        false,
-        {
-          tmdbId: targetSeason?.tmdbId,
-          tmdbSeason: targetSeason?.tmdbSeasonNumber,
-          episodeOffset: targetSeason?.episodeOffset,
-          seasonName: targetSeason?.name,
-          totalEpisodes: targetSeason?.totalEpisodes,
-          isUpcoming: Boolean((a as any).isUpcoming),
-          isUnavailable: Boolean((a as any).isUnavailable),
-        }
-      );
+      const resolvedSeasonId = String(targetSeason?.id || targetSeasonId);
+      const episodesPromise = (earlyEpisodesPromise && resolvedSeasonId === String(speculativeSeasonId))
+        ? earlyEpisodesPromise
+        : loadSeasonEpisodes(
+            resolvedSeasonId,
+            false,
+            {
+              tmdbId: targetSeason?.tmdbId,
+              tmdbSeason: targetSeason?.tmdbSeasonNumber,
+              episodeOffset: targetSeason?.episodeOffset,
+              seasonName: targetSeason?.name,
+              totalEpisodes: targetSeason?.totalEpisodes,
+              isUpcoming: Boolean((a as any).isUpcoming),
+              isUnavailable: Boolean((a as any).isUnavailable),
+            }
+          );
 
       await Promise.all([episodesPromise, palettePromise]);
     };
@@ -1980,7 +2018,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         return Boolean(currentTitleKey && nTitle && (nTitle.includes(currentTitleKey) || currentTitleKey.includes(nTitle)));
       });
 
-    const t = setTimeout(async () => {
+    const runWatchOrder = async () => {
       try {
         const res = await fetchJson<{ success: boolean; data: { franchiseNodes: FranchiseNode[] } }>(
           `/api/anime/${id}/watch-order?v=${ANIME_API_VERSION}&title=${encodeURIComponent(animeTitle)}`
@@ -1999,8 +2037,9 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
           }
         }
       } catch {}
-    }, 150);
-    return () => { cancelled = true; clearTimeout(t); };
+    };
+    void runWatchOrder();
+    return () => { cancelled = true; };
   }, [id, anime?.id, animeTitle, franchiseNodes.length]);
 
   // ── Recommendations ───────────────────────────────────────────────────────
@@ -2040,7 +2079,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       }
     } catch {}
 
-    const t = setTimeout(async () => {
+    const runRecs = async () => {
       try {
         const excludeParam = [...excludeIds].filter(Boolean).join(",");
         const genresParam = genres
@@ -2064,9 +2103,10 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         }
       } catch {}
       if (active) setRecsLoading(false);
-    }, 150);
+    };
+    void runRecs();
 
-    return () => { active = false; clearTimeout(t); };
+    return () => { active = false; };
   }, [anime?.id, anime?.name, anime?.genres, id, franchiseNodes.length, displayFormat]);
 
   // ── URL param restoration (autoplay/episode) ──────────────────────────────

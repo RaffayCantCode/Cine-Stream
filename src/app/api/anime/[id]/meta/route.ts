@@ -11,18 +11,18 @@ const noStoreHeaders = {
   "Cloudflare-CDN-Cache-Control": "no-store",
 } as const;
 
-// Short CDN cache for ongoing/airing anime (1 min browser, 2 min CDN, 5 min stale)
+// Ongoing/airing anime: 5 min browser, 30 min CDN, 2h stale
 const ongoingCacheHeaders = {
-  "Cache-Control": "public, max-age=60, s-maxage=120, stale-while-revalidate=300, stale-if-error=3600",
-  "CDN-Cache-Control": "public, max-age=120, stale-while-revalidate=300",
-  "Cloudflare-CDN-Cache-Control": "public, max-age=120, stale-while-revalidate=300",
+  "Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=7200, stale-if-error=14400",
+  "CDN-Cache-Control": "public, max-age=1800, stale-while-revalidate=7200",
+  "Cloudflare-CDN-Cache-Control": "public, max-age=1800, stale-while-revalidate=7200",
 } as const;
 
-// Longer CDN cache for completed anime (1 min browser, 5 min CDN, 15 min stale)
+// Completed anime: 15 min browser, 2h CDN, 24h stale (matches episodes route)
 const finishedCacheHeaders = {
-  "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=900, stale-if-error=86400",
-  "CDN-Cache-Control": "public, max-age=300, stale-while-revalidate=900",
-  "Cloudflare-CDN-Cache-Control": "public, max-age=300, stale-while-revalidate=900",
+  "Cache-Control": "public, max-age=900, s-maxage=7200, stale-while-revalidate=86400, stale-if-error=86400",
+  "CDN-Cache-Control": "public, max-age=7200, stale-while-revalidate=86400",
+  "Cloudflare-CDN-Cache-Control": "public, max-age=7200, stale-while-revalidate=86400",
 } as const;
 
 function getAnimeCacheHeaders(status?: string | null) {
