@@ -41,6 +41,13 @@ const ADULT_KEYWORDS = [
   "adulto", "adulta", "sexually",
 ];
 
+// Single pre-compiled regex avoids allocating lowercased strings and scanning 55+
+// keywords per item on every TMDB list response (~280 items per /home call).
+const ADULT_KEYWORD_REGEX = new RegExp(
+  ADULT_KEYWORDS.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "i"
+);
+
 function getTmdbToken(): string {
   const token = process.env.TMDB_API_KEY;
   if (!token || token === "") {
@@ -135,13 +142,25 @@ export async function tmdbFetch(
     }
 
     // Dynamic cache times (in seconds) based on path type
-    let revalidate = 21600; // default 6 hours
-    if (path.includes("/movie/") || path.includes("/tv/")) {
-      revalidate = 86400 * 7; // 7 days
-    } else if (path.includes("/genre/") || path.includes("/configuration")) {
-      revalidate = 86400 * 14;
+    let revalidate = 3600; // default 1 hour (keeps trending/discover/lists fresh)
+    if (path.includes("/genre/") || path.includes("/configuration")) {
+      revalidate = 86400 * 14; // 14 days (static reference data)
     } else if (path.includes("/search/")) {
-      revalidate = 86400;
+      revalidate = 1800; // 30 minutes (fast repeat searches, picks up new drops quickly)
+    } else if (
+      path === "/tv/popular" ||
+      path === "/tv/on_the_air" ||
+      path === "/tv/airing_today" ||
+      path === "/tv/top_rated" ||
+      path === "/movie/popular" ||
+      path === "/movie/now_playing" ||
+      path === "/movie/top_rated" ||
+      path.includes("/season/") ||
+      path.startsWith("/tv/")
+    ) {
+      revalidate = 3600; // 1 hour (new shows, new seasons, and airing lists)
+    } else if (path.startsWith("/movie/")) {
+      revalidate = 21600; // 6 hours
     }
 
     const fetchOptions: RequestInit = {
@@ -586,8 +605,7 @@ export function filterTmdbResponse(
     return data;
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const todayStr = new Date().toISOString().slice(0, 10);
 
   return {
     ...response,
@@ -614,20 +632,26 @@ export function filterTmdbResponse(
       if (media.adult === true) return false;
       if (media.id && BLOCKED_TMDB_IDS.includes(media.id)) return false;
 
-      const searchable = `${media.title || ""} ${media.name || ""} ${media.overview || ""}`.toLowerCase();
-      
       // Whitelist "Obsession" (2026) to prevent false positives (its overview contains the word "desire")
       const isObsession2026 = media.title === "Obsession" && (media.release_date || "").startsWith("2026");
-      
+
       if (!isObsession2026) {
-        if (ADULT_KEYWORDS.some((keyword) => searchable.includes(keyword))) return false;
+        if (
+          (media.title && ADULT_KEYWORD_REGEX.test(media.title)) ||
+          (media.name && ADULT_KEYWORD_REGEX.test(media.name)) ||
+          (media.overview && ADULT_KEYWORD_REGEX.test(media.overview))
+        ) {
+          return false;
+        }
       }
 
       if (!allowFuture) {
         const releaseStr = media.release_date || media.first_air_date;
         if (releaseStr) {
-          const releaseDate = new Date(releaseStr);
-          if (!isNaN(releaseDate.getTime()) && releaseDate > today) return false;
+          const datePart = releaseStr.slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart > todayStr) {
+            return false;
+          }
         }
       }
 

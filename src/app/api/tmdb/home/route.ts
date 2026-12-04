@@ -2,7 +2,7 @@ export const runtime = 'edge';
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
-export const revalidate = 900;
+export const revalidate = 1800;
 
 function shuffleArray<T>(array: T[]): T[] {
   const arr = [...array];
@@ -13,19 +13,14 @@ function shuffleArray<T>(array: T[]): T[] {
   return arr;
 }
 
-function pickRandomPages(maxPage: number, count: number, alwaysIncludeFirst = true): string[] {
-  const pages = new Set<number>();
-  if (alwaysIncludeFirst && count > 0) pages.add(1);
-  const target = Math.min(count, maxPage);
-  const candidates: number[] = [];
-  for (let p = alwaysIncludeFirst ? 2 : 1; p <= maxPage; p++) {
-    candidates.push(p);
-  }
-  for (const p of shuffleArray(candidates)) {
-    if (pages.size >= target) break;
-    pages.add(p);
-  }
-  return Array.from(pages).map(String);
+/**
+ * Deterministic hourly page selection so tmdbFetch's edge cache stays warm
+ * across Worker isolates while still rotating discovery slices every hour.
+ */
+function pickHourlyPages(maxPage: number, offset = 0): string[] {
+  const hourSlot = Math.floor(Date.now() / 3600000) + offset;
+  const secondPage = (hourSlot % Math.max(maxPage - 1, 1)) + 2;
+  return ["1", String(secondPage)];
 }
 
 function dedupeById<T extends { id?: number | string }>(items: T[]): T[] {
@@ -58,10 +53,10 @@ function compactHomeItem(item: any) {
 
 export async function GET(_request: NextRequest) {
   try {
-    // Keep outbound TMDB fan-out compact (14 calls instead of 24) so Cloudflare Edge
-    // never queues 4 waves of subrequests or triggers TMDB burst throttling.
-    const movieDiscoverPages = pickRandomPages(6, 2);
-    const tvDiscoverPages = pickRandomPages(6, 2);
+    // Keep outbound TMDB fan-out compact (14 calls) and deterministic per hour
+    // so Cloudflare Edge Cache stays warm across isolates.
+    const movieDiscoverPages = pickHourlyPages(6, 0);
+    const tvDiscoverPages = pickHourlyPages(6, 3);
 
     const [coreResults, movieDiscoverResults, tvDiscoverResults] = await Promise.all([
       Promise.allSettled([

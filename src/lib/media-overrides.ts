@@ -96,6 +96,7 @@ export function extractCandidateMediaIds(mediaType: string, mediaId: string | nu
 
 let cachedOverridesList: { list: MediaOverride[]; expiresAt: number } | null = null;
 let cachedHiddenSet: { set: Set<string>; expiresAt: number } | null = null;
+let pendingHiddenSet: Promise<Set<string>> | null = null;
 const singleOverrideCache = new Map<string, { override: MediaOverride | null; expiresAt: number }>();
 const SINGLE_CACHE_MAX_SIZE = 500;
 const OVERRIDES_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
@@ -198,44 +199,53 @@ export async function getHiddenMediaSet(): Promise<Set<string>> {
   if (cachedHiddenSet && cachedHiddenSet.expiresAt > now) {
     return cachedHiddenSet.set;
   }
+  if (pendingHiddenSet) {
+    return pendingHiddenSet;
+  }
 
-  try {
-    const db = getDb();
-    const rows = await db.query.mediaOverrides.findMany({
-      where: or(
-        eq(mediaOverrides.isHidden, true),
-        eq(mediaOverrides.status, "hidden")
-      ),
-      columns: {
-        id: true,
-        mediaType: true,
-        mediaId: true,
-      },
-    });
+  pendingHiddenSet = (async () => {
+    try {
+      const db = getDb();
+      const rows = await db.query.mediaOverrides.findMany({
+        where: or(
+          eq(mediaOverrides.isHidden, true),
+          eq(mediaOverrides.status, "hidden")
+        ),
+        columns: {
+          id: true,
+          mediaType: true,
+          mediaId: true,
+        },
+      });
 
-    const set = new Set<string>();
-    for (const r of rows) {
-      if (r.id) set.add(r.id.toLowerCase().trim());
-      if (r.mediaType && r.mediaId) {
-        const cleanType = r.mediaType.toLowerCase().trim();
-        const cleanId = String(r.mediaId).toLowerCase().trim();
-        set.add(`${cleanType}-${cleanId}`);
-        set.add(cleanId);
-        if (cleanId.startsWith("kitsu-")) {
-          set.add(cleanId.replace("kitsu-", ""));
-        }
-        if (cleanId.startsWith("mal-")) {
-          set.add(cleanId.replace("mal-", ""));
+      const set = new Set<string>();
+      for (const r of rows) {
+        if (r.id) set.add(r.id.toLowerCase().trim());
+        if (r.mediaType && r.mediaId) {
+          const cleanType = r.mediaType.toLowerCase().trim();
+          const cleanId = String(r.mediaId).toLowerCase().trim();
+          set.add(`${cleanType}-${cleanId}`);
+          set.add(cleanId);
+          if (cleanId.startsWith("kitsu-")) {
+            set.add(cleanId.replace("kitsu-", ""));
+          }
+          if (cleanId.startsWith("mal-")) {
+            set.add(cleanId.replace("mal-", ""));
+          }
         }
       }
-    }
 
-    cachedHiddenSet = { set, expiresAt: now + OVERRIDES_CACHE_TTL }; // 10 min TTL cache
-    return set;
-  } catch (error) {
-    console.error("[Media Overrides] getHiddenMediaSet Error:", error);
-    return new Set<string>();
-  }
+      cachedHiddenSet = { set, expiresAt: Date.now() + OVERRIDES_CACHE_TTL }; // 10 min TTL cache
+      return set;
+    } catch (error) {
+      console.error("[Media Overrides] getHiddenMediaSet Error:", error);
+      return new Set<string>();
+    } finally {
+      pendingHiddenSet = null;
+    }
+  })();
+
+  return pendingHiddenSet;
 }
 
 export function isMediaItemHidden(

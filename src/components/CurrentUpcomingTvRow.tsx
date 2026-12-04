@@ -53,8 +53,6 @@ const LandscapeTvCard = memo(function LandscapeTvCard({
     if (warmedRef.current) return;
     warmedRef.current = true;
     cacheMediaPreview(item as any, "tv");
-    void fetchJson(`/api/tmdb/tv/${item.id}`).catch(() => {});
-    void fetchJson(`/api/tmdb/tv/${item.id}/season/1`).catch(() => {});
     router.prefetch(link);
   }, [item, link, router]);
 
@@ -63,7 +61,7 @@ const LandscapeTvCard = memo(function LandscapeTvCard({
     warmTimerRef.current = setTimeout(() => {
       warmTimerRef.current = null;
       warmDestination();
-    }, 120);
+    }, 350);
   }, [warmDestination]);
 
   const cancelWarm = useCallback(() => {

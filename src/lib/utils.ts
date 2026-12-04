@@ -293,6 +293,11 @@ const ADULT_KEYWORDS = [
   "18禁",
 ];
 
+const ADULT_KEYWORD_REGEX = new RegExp(
+  ADULT_KEYWORDS.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "i"
+);
+
 export function isTmdbAnime(item: { original_language?: string; genre_ids?: number[]; origin_country?: string[] }): boolean {
   if (!item) return false;
   const isJapanese = item.original_language === "ja" || (Array.isArray(item.origin_country) && item.origin_country.includes("JP"));
@@ -341,8 +346,8 @@ export function filterReleasedSafeContent<T extends {
   name?: string;
   overview?: string;
 }>(items: T[], isSearch = false): T[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
   return items.filter((item) => {
     // Explicit override for Obsession 2026
@@ -350,19 +355,21 @@ export function filterReleasedSafeContent<T extends {
 
     if (item.adult === true) return false;
 
-    // For non-search (browse feeds), filter out explicitly adult/erotic titles
+    // For non-search (browse feeds), filter out explicitly adult/erotic titles and unreleased future dates
     if (!isSearch) {
-      const titleText = `${item.title || ""} ${item.name || ""}`.toLowerCase();
-      if (ADULT_KEYWORDS.some((keyword) => titleText.includes(keyword))) {
+      if (
+        (item.title && ADULT_KEYWORD_REGEX.test(item.title)) ||
+        (item.name && ADULT_KEYWORD_REGEX.test(item.name))
+      ) {
         return false;
       }
-    }
 
-    const releaseStr = item.release_date || item.first_air_date;
-    if (releaseStr) {
-      const releaseDate = new Date(releaseStr);
-      if (!isNaN(releaseDate.getTime()) && releaseDate > today) {
-        return false;
+      const releaseStr = item.release_date || item.first_air_date;
+      if (releaseStr) {
+        const datePart = releaseStr.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart > todayStr) {
+          return false;
+        }
       }
     }
 

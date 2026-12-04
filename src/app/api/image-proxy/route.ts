@@ -70,6 +70,18 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const targetHref = smallVariant(parsed).href;
+    const edgeCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    const edgeCache = edgeCaches?.default ?? null;
+    const cacheKey = edgeCache ? new Request(targetHref, { method: "GET" }) : null;
+
+    if (edgeCache && cacheKey) {
+      try {
+        const hit = await edgeCache.match(cacheKey);
+        if (hit) return hit;
+      } catch {}
+    }
+
     const fetchHeaders: Record<string, string> = {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       Accept: "image/avif,image/webp,image/png,image/jpeg,image/*",
@@ -82,7 +94,7 @@ export async function GET(req: NextRequest) {
       fetchHeaders["Referer"] = "https://weebcentral.com/";
     }
 
-    const upstream = await fetch(smallVariant(parsed).href, {
+    const upstream = await fetch(targetHref, {
       headers: fetchHeaders,
       redirect: "follow",
     });
@@ -96,10 +108,18 @@ export async function GET(req: NextRequest) {
       return new Response("Not an image", { status: 415, headers: { "Cache-Control": "no-store" } });
     }
 
-    return new Response(upstream.body, {
+    const response = new Response(upstream.body, {
       status: 200,
       headers: { ...CACHE_HEADERS, "Content-Type": contentType },
     });
+
+    if (edgeCache && cacheKey) {
+      try {
+        await edgeCache.put(cacheKey, response.clone());
+      } catch {}
+    }
+
+    return response;
   } catch {
     return new Response("Fetch failed", { status: 502, headers: { "Cache-Control": "no-store" } });
   }

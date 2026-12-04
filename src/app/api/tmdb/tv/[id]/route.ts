@@ -26,7 +26,7 @@ export async function GET(
     }
 
     return Response.json(result.data, {
-      headers: cacheHeaders(21600),
+      headers: cacheHeaders(3600),
     });
   } catch (error) {
     return Response.json(

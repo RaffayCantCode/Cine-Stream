@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Star, Film, Tv, Play } from "lucide-react";
-import { isTmdbAnime, cn, fetchJson } from "@/lib/utils";
+import { isTmdbAnime, cn } from "@/lib/utils";
 import { cacheMediaPreview } from "@/lib/media-preview-cache";
 
 interface MediaItem {
@@ -80,24 +80,6 @@ export function GridMediaCard({ item, index = 0, action, className }: GridMediaC
 
     if (previewType) {
       cacheMediaPreview(item, previewType);
-      void fetchJson(`/api/tmdb/${previewType}/${item.id}`).catch(() => {});
-
-      if (previewType === "tv" && item.id) {
-        let targetSeason = 1;
-        try {
-          const cwRaw = localStorage.getItem("cinestream_cw_cache");
-          if (cwRaw) {
-            const cw = JSON.parse(cwRaw);
-            const found = (cw?.items || []).find(
-              (it: any) => String(it.mediaId) === String(item.id) && it.mediaType === "tv"
-            );
-            if (found?.season && Number(found.season) > 0) {
-              targetSeason = Number(found.season);
-            }
-          }
-        } catch {}
-        void fetchJson(`/api/tmdb/tv/${item.id}/season/${targetSeason}`).catch(() => {});
-      }
 
       if (item.backdrop_path && typeof window !== "undefined") {
         const img = new window.Image();
@@ -110,14 +92,14 @@ export function GridMediaCard({ item, index = 0, action, className }: GridMediaC
     router.prefetch(link);
   }, [link, item, router]);
 
-  // Avoid firing a detail request for every card the pointer sweeps across.
+  // Avoid firing a prefetch request for every card the pointer sweeps across.
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleWarm = useCallback(() => {
     if (warmedRef.current || warmTimerRef.current) return;
     warmTimerRef.current = setTimeout(() => {
       warmTimerRef.current = null;
       warmDestination();
-    }, 120);
+    }, 350);
   }, [warmDestination]);
   const cancelScheduledWarm = useCallback(() => {
     if (warmTimerRef.current) {

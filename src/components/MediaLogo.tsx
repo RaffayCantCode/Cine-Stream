@@ -47,8 +47,9 @@ export function useMediaLogo(
         const savedArt = sessionStorage.getItem(`artwork_v1_${cacheKey}`);
         if (savedLogo || savedArt) {
           if (savedLogo) {
-            logoCache.set(cacheKey, savedLogo);
-            setLogoUrl(savedLogo);
+            const resolved = savedLogo === "__NONE__" ? null : savedLogo;
+            logoCache.set(cacheKey, resolved);
+            setLogoUrl(resolved);
           }
           if (savedArt) {
             const parsed = JSON.parse(savedArt);
@@ -74,8 +75,8 @@ export function useMediaLogo(
         if (cancelled) return;
         const resolvedLogo = data?.logoUrl || null;
         logoCache.set(cacheKey, resolvedLogo);
-        if (typeof window !== "undefined" && resolvedLogo) {
-          try { sessionStorage.setItem(`logo_v7_${cacheKey}`, resolvedLogo); } catch {}
+        if (typeof window !== "undefined") {
+          try { sessionStorage.setItem(`logo_v7_${cacheKey}`, resolvedLogo || "__NONE__"); } catch {}
         }
         setLogoUrl(resolvedLogo);
 

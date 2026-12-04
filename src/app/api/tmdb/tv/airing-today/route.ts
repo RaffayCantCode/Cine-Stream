@@ -1,7 +1,7 @@
 export const runtime = 'edge';
 export const dynamic = "force-dynamic";
 import { NextRequest } from "next/server";
-import { tmdbFetch } from "@/lib/tmdb";
+import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
 // TMDB list endpoints don't support without_keywords/without_original_language.
 // We post-filter server-side to strip Japanese animated content (anime) and news broadcasts (genre 10763).
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   try {
     const data = await tmdbFetch("/tv/airing_today", { page }) as any;
     if (data?.results) data.results = cleanTvResults(data.results);
-    return Response.json(data);
+    return Response.json(data, { headers: cacheHeaders(3600) });
   } catch (error) {
     return Response.json({ error: "Failed to fetch airing today" }, { status: 500 });
   }

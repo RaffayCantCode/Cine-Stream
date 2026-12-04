@@ -1,7 +1,7 @@
 export const runtime = 'edge';
 export const dynamic = "force-dynamic";
 import { NextRequest } from "next/server";
-import { tmdbFetch } from "@/lib/tmdb";
+import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
 const STOP_WORDS = new Set(["the", "a", "an", "and", "of", "to", "in", "with", "part", "season"]);
 
@@ -105,7 +105,7 @@ export async function GET(request: NextRequest) {
       total_pages: totalPages,
       total_results: filteredResults.length,
       results: filteredResults,
-    });
+    }, { headers: cacheHeaders(1800) });
   } catch (error) {
     return Response.json({ error: "Failed to search" }, { status: 500 });
   }

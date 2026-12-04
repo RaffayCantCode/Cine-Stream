@@ -28,7 +28,6 @@ import { useTheme } from "@/context/ThemeContext";
 import { getTheme } from "@/lib/themes";
 import { useSiteSettings } from "@/lib/user-settings";
 import { WatchlistLink } from "@/components/WatchlistLink";
-import { prefetchBrowseRoute, prefetchPrimaryBrowse, prefetchPrimaryBrowseRoutes } from "@/lib/browse-prefetch";
 
 const GlobalSidebarMountedContext = createContext(false);
 
@@ -176,16 +175,8 @@ const SidebarInner = memo(function SidebarInner() {
     setProfileOpen(false);
   }, [pathname]);
 
-  // Warm the primary Movies/TV destinations once per session. Their nav links
-  // only exist while the menu is open, so Next cannot auto-prefetch the routes
-  // — warm both the data and the route payloads explicitly.
-  useEffect(() => {
-    if (pathname !== "/") {
-      router.prefetch("/");
-    }
-    prefetchPrimaryBrowse(pathname);
-    prefetchPrimaryBrowseRoutes((href) => router.prefetch(href));
-  }, [pathname, router]);
+  // Route/data prefetching on every page mount is disabled to avoid burning
+  // Cloudflare Workers free-tier requests on speculative background loads.
 
   // Click outside to close capsules
   useEffect(() => {
@@ -330,9 +321,8 @@ const SidebarInner = memo(function SidebarInner() {
                 <Link
                   key={href}
                   href={href}
-                  onMouseEnter={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-                  onFocus={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-                  onPointerDown={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
+                  onFocus={() => router.prefetch(href)}
+                  onPointerDown={() => router.prefetch(href)}
                   className={cn(
                     "relative flex-1 h-full flex flex-col items-center justify-center transition-all duration-200 select-none touch-manipulation cursor-pointer",
                     isActive ? "text-white" : "text-white/45 hover:text-white"
@@ -385,9 +375,8 @@ const SidebarInner = memo(function SidebarInner() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  onMouseEnter={() => { prefetchBrowseRoute(item.href); router.prefetch(item.href); }}
-                  onFocus={() => { prefetchBrowseRoute(item.href); router.prefetch(item.href); }}
-                  onPointerDown={() => { prefetchBrowseRoute(item.href); router.prefetch(item.href); }}
+                  onFocus={() => router.prefetch(item.href)}
+                  onPointerDown={() => router.prefetch(item.href)}
                   className={cn(
                     "group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] lg:text-sm transition-colors duration-150",
                     isActive
@@ -587,9 +576,8 @@ const SidebarInner = memo(function SidebarInner() {
                     <Link
                       key={href}
                       href={href}
-                      onMouseEnter={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-                      onFocus={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-                      onPointerDown={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
+                      onFocus={() => router.prefetch(href)}
+                      onPointerDown={() => router.prefetch(href)}
                       style={isActive ? themeNavStyles.activeLinkStyle : undefined}
                       className={cn(
                         "flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200",
@@ -920,9 +908,8 @@ const SidebarInner = memo(function SidebarInner() {
             <Link
               key={href}
               href={href}
-              onMouseEnter={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-              onFocus={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
-              onPointerDown={() => { prefetchBrowseRoute(href); router.prefetch(href); }}
+              onFocus={() => router.prefetch(href)}
+              onPointerDown={() => router.prefetch(href)}
               className={cn(
                 "relative flex-1 h-full rounded-2xl flex flex-col items-center justify-center transition-all duration-200 select-none touch-manipulation cursor-pointer",
                 isActive
