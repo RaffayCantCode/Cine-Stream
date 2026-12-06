@@ -23,6 +23,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { EndsAtBadge } from "@/components/EndsAtBadge";
 import { MediaSpecsCard } from "@/components/MediaSpecsCard";
 import { useSiteSettings } from "@/lib/user-settings";
+import { MOVIE_TV_EMBED_ORIGINS, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 const VideoPlayer = dynamic(() => import("@/components/VideoPlayer").then((m) => m.VideoPlayer), { ssr: false });
 
@@ -254,8 +255,9 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
     }
   }, [movie, id, router, status, isInlinePlayer]);
 
-  // Prefetch watch page route for instantaneous transition when using dedicated player page
+  // Prefetch watch page route & pre-warm embed origins for instant, reliable startup
   useEffect(() => {
+    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
     if (id && !isInlinePlayer) {
       router.prefetch(`/watch/movie/${id}`);
     }

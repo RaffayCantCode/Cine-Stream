@@ -4,6 +4,14 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { Cloud, Server, RotateCcw, SkipForward, ChevronDown, Check, Loader2, Maximize2, Minimize2, Tv, Play, AlertTriangle, X } from "lucide-react";
 import { fetchSourceConfig, SOURCE_TAG_LABELS, TAG_STYLES, type SourceTag } from "@/lib/streaming-config";
+import {
+  ANIME_EMBED_ORIGINS,
+  invalidateOriginWarmup,
+  isOriginWarmed,
+  preconnectEmbedOrigins,
+  prewarmEmbedOrigins,
+  warmEmbedOrigin,
+} from "@/lib/embed-warmup";
 
 interface ProviderSource {
   name: string;
@@ -90,20 +98,23 @@ function buildProviderUrl(
 
   switch (provider) {
     case "animeplay": {
-      if (!primaryId) return "";
+      if (!primaryId && !malId_) return "";
       const attempt = retryAttempt || 0;
-      const mirrors = [
-        `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub`,
-        `https://megaplay.buzz/embed/anime/${primaryId}/${episode}/sub`,
-      ];
-      return mirrors[attempt % mirrors.length];
+      const mirrors: string[] = [];
+      if (malId_) {
+        mirrors.push(`https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`);
+      }
+      if (primaryId) {
+        mirrors.push(`https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub`);
+      }
+      return mirrors[attempt % mirrors.length] || "";
     }
     case "vidnest": {
       if (!primaryId) return "";
       const attempt = retryAttempt || 0;
       const mirrors = [
-        `https://vidnest.fun/anime/${primaryId}/${episode}/sub`,
-        `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub`,
+        `https://vidnest.fun/anime/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
+        `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
       ];
       return mirrors[attempt % mirrors.length];
     }
@@ -114,7 +125,7 @@ function buildProviderUrl(
           : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
       }
       if (primaryId) {
-        return `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub`;
+        return `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`;
       }
       return "";
     }
@@ -122,8 +133,8 @@ function buildProviderUrl(
       if (!primaryId) return "";
       const attempt = retryAttempt || 0;
       const mirrors = [
-        `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub`,
-        `https://vidnest.fun/anime/${primaryId}/${episode}/sub`,
+        `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
+        `https://vidnest.fun/anime/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
       ];
       return mirrors[attempt % mirrors.length];
     }
@@ -133,7 +144,7 @@ function buildProviderUrl(
       const attempt = retryAttempt || 0;
       const mirrors = [
         `https://megaplay.buzz/stream/mal/${targetId}/${episode}/sub`,
-        `https://vidnest.fun/anime/${primaryId}/${episode}/sub`,
+        `https://vidnest.fun/anime/${primaryId || targetId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
       ];
       return mirrors[attempt % mirrors.length];
     }
@@ -142,17 +153,18 @@ function buildProviderUrl(
         const attempt = retryAttempt || 0;
         const mirrors = [
           isMovie
-            ? `https://vidsrc.me/embed/movie?tmdb=${tmdbId}`
-            : `https://vidsrc.me/embed/tv?tmdb=${tmdbId}&season=${tmdbSeason || 1}&episode=${absEp}`,
+            ? `https://vidsrc.sh/embed/movie/${tmdbId}`
+            : `https://vidsrc.sh/embed/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`,
           isMovie
-            ? `https://vidsrc.cc/v2/embed/movie/${tmdbId}`
-            : `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`,
+            ? `https://vidsrc.sh/embed/movie?tmdb=${tmdbId}`
+            : `https://vidsrc.sh/embed/tv?tmdb=${tmdbId}&season=${tmdbSeason || 1}&episode=${absEp}`,
           isMovie
             ? `https://vidlink.pro/movie/${tmdbId}`
             : `https://vidlink.pro/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`,
         ];
         return mirrors[attempt % mirrors.length];
       }
+      if (malId_) return `https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     }
     case "vidcore": {
@@ -161,29 +173,31 @@ function buildProviderUrl(
           ? `https://vidcore.org/embed/movie/${tmdbId}`
           : `https://vidcore.org/embed/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
       }
+      if (malId_) return `https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     }
     case "videasy": {
       if (tmdbId) {
         return isMovie
-          ? `https://player.videasy.net/movie/${tmdbId}?color=8B5CF6`
-          : `https://player.videasy.net/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}?color=8B5CF6`;
+          ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${tmdbId}`
+          : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
       }
+      if (malId_) return `https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     }
     case "bingr": {
       if (aniId) {
-        return `https://bingr.one/watch/anime/${aniId}/${episode}`;
+        return `https://bingr.st/watch/anime/${aniId}/${episode}`;
       }
       if (malId_) {
-        return `https://bingr.one/watch/anime/mal-${malId_}/${episode}`;
+        return `https://bingr.st/watch/anime/mal-${malId_}/${episode}`;
       }
       if (tmdbId) {
         return isMovie
-          ? `https://bingr.one/watch/movie/${tmdbId}`
-          : `https://bingr.one/watch/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
+          ? `https://bingr.st/watch/movie/${tmdbId}`
+          : `https://bingr.st/watch/tv/${tmdbId}/${tmdbSeason || 1}/${absEp}`;
       }
-      return primaryId ? `https://bingr.one/watch/anime/${primaryId}/${episode}` : "";
+      return primaryId ? `https://bingr.st/watch/anime/${primaryId}/${episode}` : "";
     }
     case "aniwave":
     case "vidlink":
@@ -193,6 +207,7 @@ function buildProviderUrl(
     case "smashystream":
     case "123embed":
     case "megaplay":
+      if (malId_) return `https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     default:
       return "";
@@ -324,6 +339,7 @@ export function AnimePlayer({
   const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
   const [retryCount, setRetryCount] = useState(0);
   const [iframeReady, setIframeReady] = useState(false);
+  const [isOriginReady, setIsOriginReady] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -405,27 +421,33 @@ export function AnimePlayer({
     };
   }, [liveIframeSrc, currentUrl, currentSource.provider, retryCount, needsClickUnlock]);
 
-  // Preconnect to all embed provider domains so iframe DNS + TCP + TLS starts early
+  // Preconnect & background pre-warm all anime embed domains so iframe DNS + TCP/TLS starts early
   useEffect(() => {
-    const domains = [
-      "https://vidnest.fun",
-      "https://vidlink.pro",
-      "https://player.autoembed.co",
-      "https://play2.123embed.net",
-      "https://megaplay.buzz"
-    ];
-    const links: HTMLLinkElement[] = [];
-    domains.forEach(href => {
-      if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
-        const link = document.createElement("link");
-        link.rel = "preconnect";
-        link.href = href;
-        document.head.appendChild(link);
-        links.push(link);
-      }
-    });
-    return () => { links.forEach(link => link.remove()); };
+    preconnectEmbedOrigins(ANIME_EMBED_ORIGINS);
+    prewarmEmbedOrigins(ANIME_EMBED_ORIGINS);
   }, []);
+
+  // Ensure active source origin is warmed in Chromium's credentialed socket pool before mounting iframe
+  const activeEmbedTargetUrl = currentSource.provider === "animeplay" ? (liveIframeSrc || currentUrl) : currentUrl;
+  useEffect(() => {
+    if (!activeEmbedTargetUrl) {
+      setIsOriginReady(true);
+      return;
+    }
+    const forceWarm = retryCount > 0;
+    if (!forceWarm && isOriginWarmed(activeEmbedTargetUrl)) {
+      setIsOriginReady(true);
+      return;
+    }
+    let cancelled = false;
+    setIsOriginReady(false);
+    warmEmbedOrigin(activeEmbedTargetUrl, { force: forceWarm }).then(() => {
+      if (!cancelled) setIsOriginReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEmbedTargetUrl, retryCount]);
 
   const initialProgressRef = useRef(startProgress);
 
@@ -463,7 +485,7 @@ export function AnimePlayer({
     setCurrentUrl(url);
     setIframeReady(false);
 
-    if (currentSource.provider === "animeplay") {
+    if (currentSource.provider === "animeplay" && retryCount === 0) {
       setNeedsClickUnlock(true);
       setLiveIframeSrc("");
     } else {
@@ -586,17 +608,19 @@ export function AnimePlayer({
   }, [sourcePrefKey, globalPrefKey, providers]);
 
   const retrySource = useCallback(() => {
+    const targetUrl = resolvedUrls[currentSource.provider] || currentUrl;
+    if (targetUrl) {
+      invalidateOriginWarmup(targetUrl);
+    }
     setHasError(false);
     setIsLoading(true);
     setBlackScreenWarning(false);
     playbackStartedRef.current = false;
     setIframeReady(false);
-    setLiveIframeSrc("");
+    setIsOriginReady(false);
+    setNeedsClickUnlock(false);
     setRetryCount(prev => prev + 1);
-    if (currentSource.provider === "animeplay") {
-      setNeedsClickUnlock(true);
-    }
-  }, [currentSource.provider]);
+  }, [currentSource.provider, resolvedUrls, currentUrl]);
 
   const toggleFullscreen = async () => {
     try {
@@ -869,7 +893,7 @@ export function AnimePlayer({
             </div>
           </button>
         ) : (
-          (currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl) && (
+          (currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl) && isOriginReady ? (
             <iframe
               key={`${currentSource.provider}-${retryCount}`}
               ref={iframeRef}
@@ -877,7 +901,7 @@ export function AnimePlayer({
               className="w-full h-full"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
               allowFullScreen={true}
-              referrerPolicy="no-referrer-when-downgrade"
+              referrerPolicy="origin"
               title={`${animeTitle} - Episode ${episode}`}
               onLoad={() => {
                 setIsLoading(false);
@@ -891,6 +915,13 @@ export function AnimePlayer({
                 setIsLoading(false);
               }}
             />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
+              <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+              <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
+                Connecting to stream...
+              </span>
+            </div>
           )
         )}
       </div>

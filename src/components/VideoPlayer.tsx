@@ -5,6 +5,14 @@ import { useSession } from "next-auth/react";
 import { AlertCircle, Check, Cloud, Server, Maximize2, Minimize2, ChevronDown, RotateCcw, Loader2, SkipForward, X } from "lucide-react";
 import { StreamingSource, getStreamingSources } from "@/lib/streaming-fetch";
 import { fetchSourceConfig, SOURCE_TAG_LABELS, TAG_STYLES, type SourceTag } from "@/lib/streaming-config";
+import {
+  MOVIE_TV_EMBED_ORIGINS,
+  invalidateOriginWarmup,
+  isOriginWarmed,
+  preconnectEmbedOrigins,
+  prewarmEmbedOrigins,
+  warmEmbedOrigin,
+} from "@/lib/embed-warmup";
 
 interface VideoPlayerProps {
   type: "movie" | "tv";
@@ -138,6 +146,7 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
   const [isLoading, setIsLoading] = useState(true);
   const [showSources, setShowSources] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [isOriginReady, setIsOriginReady] = useState(false);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sourcesMenuRef = useRef<HTMLDivElement>(null);
@@ -185,30 +194,34 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
 
   // Sources are all shown always — if an embed fails the user sees the error and can pick another
 
-  // Preconnect to all embed provider domains so iframe DNS + TCP + TLS starts early
+  // Preconnect & pre-warm all embed provider domains so iframe DNS + TCP + TLS starts early
   useEffect(() => {
-    const domains = [
-      "https://embedmaster.link",
-      "https://www.vidy.st",
-      "https://vidbolt.xyz",
-      "https://vidfast.pro",
-      "https://autoembed.co",
-      "https://vidsrc.sh",
-    ];
-    const links: HTMLLinkElement[] = [];
-    domains.forEach(href => {
-      if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
-        const link = document.createElement("link");
-        link.rel = "preconnect";
-        link.href = href;
-        document.head.appendChild(link);
-        links.push(link);
-      }
+    preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+  }, []);
+
+  // Ensure the active source origin is warmed in Chromium's credentialed socket pool
+  // before mounting the iframe, preventing cold ERR_CONNECTION_RESET / ERR_QUIC_PROTOCOL_ERROR.
+  useEffect(() => {
+    const url = currentSource?.url;
+    if (!url) {
+      setIsOriginReady(true);
+      return;
+    }
+    const forceWarm = retryCount > 0;
+    if (!forceWarm && isOriginWarmed(url)) {
+      setIsOriginReady(true);
+      return;
+    }
+    let cancelled = false;
+    setIsOriginReady(false);
+    warmEmbedOrigin(url, { force: forceWarm }).then(() => {
+      if (!cancelled) setIsOriginReady(true);
     });
     return () => {
-      links.forEach(link => link.remove());
+      cancelled = true;
     };
-  }, []);
+  }, [currentSource?.url, retryCount]);
 
   const autoPlayTriggeredRef = useRef(false);
 
@@ -509,7 +522,13 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
           )}
           <button
             type="button"
-            onClick={() => { setError(null); setIsLoading(true); setRetryCount(c => c + 1); }}
+            onClick={() => {
+              if (currentSource?.url) invalidateOriginWarmup(currentSource.url);
+              setError(null);
+              setIsLoading(true);
+              setIsOriginReady(false);
+              setRetryCount(c => c + 1);
+            }}
             className="flex items-center gap-1.5 h-9 px-3.5 bg-white/[0.08] hover:bg-white/15 border border-white/10 text-white/90 hover:text-white rounded-full text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95"
             title="Reload Video Source"
           >
@@ -553,7 +572,7 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
               </div>
             </div>
           </div>
-        ) : (
+        ) : isOriginReady && currentSource?.url ? (
           <iframe
             key={`${currentSource.type}-${retryCount}`}
             ref={iframeRef}
@@ -564,11 +583,18 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
             className="w-full h-full border-0"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
             allowFullScreen={true}
-            referrerPolicy="no-referrer-when-downgrade"
+            referrerPolicy="origin"
             title={title || "Watch"}
             onLoad={() => { setIsLoading(false); }}
             onError={handleIframeError}
           />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
+            <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
+              Connecting to stream...
+            </span>
+          </div>
         )}
       </div>
     </div>

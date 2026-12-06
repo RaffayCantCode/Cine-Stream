@@ -14,6 +14,7 @@ import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceConfigEntry, type Sour
 import type { SeasonInfo } from "@/lib/anime-fetch";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
+import { ANIME_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 function buildAnimeIframeUrl(
   provider: string,
@@ -32,39 +33,45 @@ function buildAnimeIframeUrl(
     return digits || null;
   };
   const primaryId = cleanNumeric(animeId) || cleanNumeric(malId) || "";
+  const malClean = cleanNumeric(malId);
   const effectiveTmdbSeason = tmdbSeason || 1;
   const effectiveTmdbEpisode = tmdbEpisode != null ? tmdbEpisode : ((episode || 1) + (episodeOffset || 0));
 
   switch (provider) {
     case "animeplay":
     case "megaplay":
+      // MegaPlay's /stream/mal/{malId} route has near-100% coverage across all seasons
+      // (including sequels/recent titles where /stream/ani/{aniId} returns 410).
+      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     case "vidnest":
-      return primaryId ? `https://vidnest.fun/anime/${primaryId}/${episode}/sub` : "";
+      return primaryId ? `https://vidnest.fun/anime/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
     case "embedmaster":
       if (tmdbId) {
         return isMovie
           ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${tmdbId}`
           : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
       }
-      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub` : "";
+      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
     case "animepahe":
-      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub` : "";
+      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
     case "bingr": {
-      const malClean = cleanNumeric(malId) || primaryId;
-      if (primaryId) return `https://bingr.one/watch/anime/${primaryId}/${episode}`;
-      if (malClean) return `https://bingr.one/watch/anime/mal-${malClean}/${episode}`;
-      if (tmdbId) return isMovie ? `https://bingr.one/watch/movie/${tmdbId}` : `https://bingr.one/watch/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
+      const bingrMal = malClean || primaryId;
+      if (primaryId) return `https://bingr.st/watch/anime/${primaryId}/${episode}`;
+      if (bingrMal) return `https://bingr.st/watch/anime/mal-${bingrMal}/${episode}`;
+      if (tmdbId) return isMovie ? `https://bingr.st/watch/movie/${tmdbId}` : `https://bingr.st/watch/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
       return "";
     }
     case "vidsrc":
       if (tmdbId) {
         return isMovie
-          ? `https://vidsrc.me/embed/movie?tmdb=${tmdbId}`
-          : `https://vidsrc.me/embed/tv?tmdb=${tmdbId}&season=${effectiveTmdbSeason}&episode=${effectiveTmdbEpisode}`;
+          ? `https://vidsrc.sh/embed/movie/${tmdbId}`
+          : `https://vidsrc.sh/embed/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
       }
+      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
     default:
+      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
       return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
   }
 }
@@ -119,30 +126,18 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
     }
   }, [animeId, episodeNumber, router]);
 
-  const [anime, setAnime] = useState<AnimeInfo | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem(`cinestream_anime_${animeId}`);
-        if (cached) return JSON.parse(cached);
-      } catch {}
-    }
-    return null;
-  });
-  const [isLoading, setIsLoading] = useState(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem(`cinestream_anime_${animeId}`);
-        if (cached) return false;
-      } catch {}
-    }
-    return true;
-  });
+  // Keep initial SSR & client hydration state deterministic; hydrate cached anime in effect.
+  const [anime, setAnime] = useState<AnimeInfo | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceConfig, setSourceConfig] = useState<SourceConfigEntry[] | null>(null);
 
   // Dismiss any incoming navigation loader immediately upon watch page hydration
+  // and preconnect/pre-warm all anime embed origins.
   useEffect(() => {
     declarePageReady();
+    preconnectEmbedOrigins(ANIME_EMBED_ORIGINS);
+    prewarmEmbedOrigins(ANIME_EMBED_ORIGINS);
   }, []);
 
   // Load and listen to streaming source configuration
@@ -257,7 +252,16 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
   useEffect(() => {
     const loadAnime = async () => {
-      if (!anime) setIsLoading(true);
+      let hasCached = false;
+      try {
+        const cached = sessionStorage.getItem(`cinestream_anime_${animeId}`);
+        if (cached) {
+          setAnime(JSON.parse(cached));
+          setIsLoading(false);
+          hasCached = true;
+        }
+      } catch {}
+      if (!hasCached) setIsLoading(true);
       try {
         const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
         const requestedSeasonNum = urlParams ? parseInt(urlParams.get("season") || "", 10) : NaN;
@@ -294,8 +298,16 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
               1;
 
             const trueEpCount = matchingSeason?.totalEpisodes || a.anime?.totalEpisodes || a.totalEpisodes || a.episodes?.sub || (Array.isArray(a.episodes) ? a.episodes.length : null);
+            const resolvedSeasonId = matchingSeason?.id ? String(matchingSeason.id) : String(a.id || animeId);
+            const resolvedMalId = matchingSeason?.idMal
+              ? String(matchingSeason.idMal)
+              : a.idMal
+              ? String(a.idMal)
+              : null;
             setAnime({
               ...a,
+              id: resolvedSeasonId,
+              idMal: resolvedMalId,
               name: a.name || a.title?.english || a.title?.romaji || a.title,
               poster: matchingSeason?.coverImage || a.poster || a.coverImage?.extraLarge || a.coverImage?.large,
               bannerImage: matchingSeason?.bannerImage || a.bannerImage || a.backdrop,
@@ -697,7 +709,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   const activeIframeUrl = useMemo(() => {
     return buildAnimeIframeUrl(
       forcedSource,
-      anime?.id || animeId,
+      animeId || anime?.id || "",
       anime?.idMal,
       episodeNumber,
       anime?.tmdbId,

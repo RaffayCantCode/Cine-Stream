@@ -3,85 +3,11 @@
 import { useEffect, useRef, useState, useCallback, memo } from "react";
 import type Hls from "hls.js";
 import { Loader2, AlertCircle, Play } from "lucide-react";
-
-const warmedEmbedOrigins = new Set<string>();
-const inflightOriginWarmups = new Map<string, Promise<void>>();
-
-function getUrlOrigin(url?: string | null): string {
-  if (!url) return "";
-  try {
-    return new URL(url).origin;
-  } catch {
-    return "";
-  }
-}
-
-function isUrlOriginWarmed(url?: string | null): boolean {
-  const origin = getUrlOrigin(url);
-  if (!origin) return true;
-  if (warmedEmbedOrigins.has(origin)) return true;
-  if (typeof window !== "undefined") {
-    try {
-      if (sessionStorage.getItem(`cs_warm_origin_${origin}`) === "1") {
-        warmedEmbedOrigins.add(origin);
-        return true;
-      }
-    } catch {}
-  }
-  return false;
-}
-
-function markOriginWarmed(origin: string): void {
-  if (!origin) return;
-  warmedEmbedOrigins.add(origin);
-  if (typeof window !== "undefined") {
-    try {
-      sessionStorage.setItem(`cs_warm_origin_${origin}`, "1");
-    } catch {}
-  }
-}
-
-function warmEmbedOrigin(url: string): Promise<void> {
-  const origin = getUrlOrigin(url);
-  if (!origin || isUrlOriginWarmed(url)) return Promise.resolve();
-
-  const existing = inflightOriginWarmups.get(origin);
-  if (existing) return existing;
-
-  const probeOnce = async (timeoutMs: number): Promise<boolean> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      await fetch(`${origin}/`, {
-        mode: "no-cors",
-        credentials: "omit",
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  const task = (async () => {
-    // First probe warms DNS + TLS + HTTP/3 on a fresh browser session.
-    // If a cold QUIC/TLS/ISP handshake resets, a second probe triggers
-    // Chromium's TCP/H2 fallback BEFORE the <iframe> ever mounts.
-    const ok = await probeOnce(1100);
-    if (!ok) {
-      await probeOnce(1100);
-    }
-    markOriginWarmed(origin);
-  })().finally(() => {
-    inflightOriginWarmups.delete(origin);
-  });
-
-  inflightOriginWarmups.set(origin, task);
-  return task;
-}
+import {
+  isOriginWarmed,
+  warmEmbedOrigin,
+  preconnectEmbedOrigins,
+} from "@/lib/embed-warmup";
 
 export interface SubtitleTrack {
   id: number;
@@ -132,6 +58,7 @@ interface NativeHlsPlayerProps {
   customSubtitle?: { url: string; label: string; lang?: string } | null;
   onModeChange?: (mode: "native" | "iframe") => void;
   server?: string;
+  reloadKey?: number;
 }
 
 export const NativeHlsPlayer = memo(function NativeHlsPlayer({
@@ -158,6 +85,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   customSubtitle,
   onModeChange,
   server = "auto",
+  reloadKey = 0,
 }: NativeHlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -185,37 +113,46 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     };
   }, []);
 
-  // Source 1 (AnimePlay/Megaplay) Click-to-Play protection
+  // Source 1 (AnimePlay/Megaplay) Click-to-Play protection.
+  // If reloadKey > 0, the user just clicked Reload as their gesture, so skip re-locking.
   const isAnimePlaySource =
     mediaType === "anime" &&
     (server === "animeplay" ||
       server === "animesub" ||
       (fallbackIframeUrl?.includes("megaplay.buzz") ?? false));
 
-  const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource);
-  const [liveIframeUrl, setLiveIframeUrl] = useState(isAnimePlaySource ? "" : (fallbackIframeUrl || ""));
-  const [isOriginReady, setIsOriginReady] = useState(() => isUrlOriginWarmed(fallbackIframeUrl));
+  const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource || reloadKey > 0);
+  const [liveIframeUrl, setLiveIframeUrl] = useState(
+    !isAnimePlaySource || reloadKey > 0 ? (fallbackIframeUrl || "") : ""
+  );
+  // Start deterministic on SSR & initial client render to avoid hydration mismatch.
+  const [isOriginReady, setIsOriginReady] = useState(false);
 
-  // Pre-warm embed origin on cold browser sessions so the first iframe navigation
-  // never hits a cold DNS/TLS/QUIC reset ("might be temporarily down") error.
+  // Pre-warm embed origin in Chromium's credentialed socket pool so the first
+  // iframe navigation never hits a cold DNS/TLS/QUIC reset or connection lost error.
   useEffect(() => {
     if (!fallbackIframeUrl) {
       setIsOriginReady(true);
       return;
     }
-    if (isUrlOriginWarmed(fallbackIframeUrl)) {
+
+    preconnectEmbedOrigins([fallbackIframeUrl]);
+
+    const forceWarm = reloadKey > 0;
+    if (!forceWarm && isOriginWarmed(fallbackIframeUrl)) {
       setIsOriginReady(true);
       return;
     }
+
     let cancelled = false;
     setIsOriginReady(false);
-    warmEmbedOrigin(fallbackIframeUrl).then(() => {
+    warmEmbedOrigin(fallbackIframeUrl, { force: forceWarm }).then(() => {
       if (!cancelled) setIsOriginReady(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [fallbackIframeUrl]);
+  }, [fallbackIframeUrl, reloadKey]);
 
   const lastSourceKeyRef = useRef(`${server}-${mediaId}-${episode}`);
   useEffect(() => {
@@ -637,8 +574,11 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
             }}
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center bg-black">
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
             <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+            <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
+              Connecting to stream...
+            </span>
           </div>
         )}
       </div>

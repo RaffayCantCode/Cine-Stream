@@ -14,6 +14,7 @@ import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
+import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 interface Episode {
   id: number;
@@ -64,29 +65,8 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     }
   }, [showId, seasonNumber, episodeNumber, router]);
 
-  const [show, setShow] = useState<TvShow | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem(`cinestream_tv_${showId}`);
-        if (cached) return JSON.parse(cached);
-      } catch {}
-    }
-    return null;
-  });
-  const [seasonData, setSeasonData] = useState<Season | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem(`cinestream_tv_${showId}`);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed?._initialSeasonNum === seasonNumber && parsed?._initialSeasonData) {
-            return parsed._initialSeasonData;
-          }
-        }
-      } catch {}
-    }
-    return null;
-  });
+  const [show, setShow] = useState<TvShow | null>(null);
+  const [seasonData, setSeasonData] = useState<Season | null>(null);
   const [allSeasonsData, setAllSeasonsData] = useState<DrawerSeason[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -230,6 +210,15 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     const loadShowAndSeason = async () => {
       try {
         let activeShow = show;
+        if (!activeShow) {
+          try {
+            const cached = sessionStorage.getItem(`cinestream_tv_${showId}`);
+            if (cached) {
+              activeShow = JSON.parse(cached);
+              setShow(activeShow);
+            }
+          } catch {}
+        }
         if (!activeShow) {
           activeShow = await fetchJson<TvShow>(`/api/tmdb/tv/${showId}`);
           if (cancelled) return;
@@ -478,24 +467,10 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     [router, show, showId, sources, activeSource.type, allSeasonsData, seasonData]
   );
 
-  // Preconnect embed domains early for lightning-fast iframe startup
+  // Preconnect & pre-warm embed domains early for lightning-fast, reliable iframe startup
   useEffect(() => {
-    const domains = [
-      "https://embedmaster.link",
-      "https://www.vidy.st",
-      "https://vidbolt.xyz",
-      "https://vidfast.pro",
-      "https://autoembed.co",
-      "https://vidsrc.sh",
-    ];
-    domains.forEach((href) => {
-      if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
-        const link = document.createElement("link");
-        link.rel = "preconnect";
-        link.href = href;
-        document.head.appendChild(link);
-      }
-    });
+    preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
 
   const posterUrl = show?.poster_path ? `https://image.tmdb.org/t/p/w500${show.poster_path}` : null;

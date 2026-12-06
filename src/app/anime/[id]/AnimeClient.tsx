@@ -37,6 +37,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { AnimeSeasonSelector, type FranchiseNodeItem } from "@/components/AnimeSeasonSelector";
 import { Star, ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, Play, Film, CalendarDays, ListVideo, Radio, Clock, Tv, X, Building2, Sparkles, RotateCcw, CheckCircle2 } from "lucide-react";
 import { useSiteSettings, useWatchedEpisodes } from "@/lib/user-settings";
+import { ANIME_EMBED_ORIGINS, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 const AnimePlayer = dynamic(() => import("@/components/AnimePlayer").then((m) => m.AnimePlayer), { ssr: false });
 
@@ -2145,6 +2146,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     }
   }, [episodes, id, isInlinePlayer]);
 
+  // Pre-warm anime embed origins in the background while user browses episodes
+  useEffect(() => {
+    prewarmEmbedOrigins(ANIME_EMBED_ORIGINS);
+  }, []);
+
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleSeasonClick = useCallback((season: SeasonInfo | FranchiseNodeItem) => {
     const sId = String(season.id);
@@ -2203,8 +2209,24 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     const seasonQuery = currentSeasonNumber > 1 ? `?season=${currentSeasonNumber}` : "";
     try {
       if (anime) {
+        const matchedSeason =
+          seasons.find((s) => String(s.id) === String(target)) ||
+          currentSeason ||
+          null;
+        const resolvedMalId =
+          matchedSeason?.idMal ??
+          (currentSeasonInfo as any)?.idMal ??
+          (String(target) === String(anime.id) ? anime.idMal : null) ??
+          anime.idMal ??
+          null;
         sessionStorage.setItem(`cinestream_anime_${target}`, JSON.stringify({
           ...anime,
+          id: String(target),
+          idMal: resolvedMalId ? String(resolvedMalId) : null,
+          tmdbId: matchedSeason?.tmdbId || (currentSeasonInfo as any)?.tmdbId || anime.tmdbId || null,
+          tmdbSeason: matchedSeason?.tmdbSeasonNumber || (currentSeasonInfo as any)?.tmdbSeasonNumber || currentSeasonNumber || 1,
+          episodeOffset: matchedSeason?.episodeOffset || (currentSeasonInfo as any)?.episodeOffset || 0,
+          totalEpisodes: matchedSeason?.totalEpisodes || anime.totalEpisodes || null,
           seasonNumber: currentSeasonNumber,
         }));
       }
@@ -2267,7 +2289,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     }
 
     router.push(`/watch/anime/${target}/${ep.episodeNum}${seasonQuery}`);
-  }, [anime, currentSeasonId, currentSeasonNumber, displayPoster, displayTitle, id, isInlinePlayer, markWatchedUpTo, router, siteSettings.autoMarkPreviousWatched, status]);
+  }, [anime, currentSeason, currentSeasonId, currentSeasonInfo, currentSeasonNumber, displayPoster, displayTitle, id, isInlinePlayer, markWatchedUpTo, router, seasons, siteSettings.autoMarkPreviousWatched, status]);
 
   // ── Episode list conversion ───────────────────────────────────────────────
   const episodeToItem = useCallback((ep: Episode): EpisodeItem => {

@@ -92,11 +92,15 @@ export default function RootLayout({
 
         {/* Pre-warm DNS for primary streaming embed hosts */}
         <link rel="dns-prefetch" href="https://embedmaster.link" />
+        <link rel="dns-prefetch" href="https://embdmstrplayer.com" />
         <link rel="dns-prefetch" href="https://www.vidy.st" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
         <link rel="dns-prefetch" href="https://vidnest.fun" />
-        <link rel="dns-prefetch" href="https://vidbolt.net" />
-        <link rel="dns-prefetch" href="https://vidsrc.me" />
+        <link rel="dns-prefetch" href="https://vidbolt.xyz" />
+        <link rel="dns-prefetch" href="https://vidfast.vc" />
+        <link rel="dns-prefetch" href="https://autoembed.me" />
+        <link rel="dns-prefetch" href="https://vidsrc.sh" />
+        <link rel="dns-prefetch" href="https://bingr.st" />
         {/* Local development must not be controlled by the production SW.
             Dev chunks keep stable URLs, so a cache-first worker would serve
             stale code after every rebuild. */}

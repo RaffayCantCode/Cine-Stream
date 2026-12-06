@@ -125,11 +125,13 @@ export function resolveSourceConfig(
   return entries.map(({ key, tag }) => ({ key, tag }));
 }
 
-// Client-side fetch with a short in-memory cache to respect API request quotas.
+// Client-side fetch with a short in-memory cache + in-flight deduplication to respect API request quotas.
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
+let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;
 
 export function clearSourceConfigCache(): void {
   fetchCache = null;
+  inflightConfigPromise = null;
 }
 
 export function setSourceConfigCache(data: Record<SourceCategory, SourceConfigEntry[]>): void {
@@ -140,20 +142,33 @@ export async function fetchSourceConfig(forceFresh = false): Promise<Record<Sour
   if (!forceFresh && fetchCache && Date.now() - fetchCache.ts < 60_000) { // 1 minute client memory cache
     return fetchCache.data;
   }
-  try {
-    const url = `/api/stream/sources?t=${Date.now()}`;
-    const res = await fetch(url, { cache: "no-store" });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.data) {
-        const data = json.data as Record<SourceCategory, SourceConfigEntry[]>;
-        fetchCache = { ts: Date.now(), data };
-        return data;
+  if (!forceFresh && inflightConfigPromise) {
+    return inflightConfigPromise;
+  }
+
+  const task = (async (): Promise<Record<SourceCategory, SourceConfigEntry[]>> => {
+    try {
+      const url = `/api/stream/sources?t=${Date.now()}`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          const data = json.data as Record<SourceCategory, SourceConfigEntry[]>;
+          fetchCache = { ts: Date.now(), data };
+          return data;
+        }
       }
+    } catch {}
+    return {
+      movie: resolveSourceConfig("movie", []),
+      anime: resolveSourceConfig("anime", []),
+    };
+  })().finally(() => {
+    if (inflightConfigPromise === task) {
+      inflightConfigPromise = null;
     }
-  } catch {}
-  return {
-    movie: resolveSourceConfig("movie", []),
-    anime: resolveSourceConfig("anime", []),
-  };
+  });
+
+  inflightConfigPromise = task;
+  return task;
 }

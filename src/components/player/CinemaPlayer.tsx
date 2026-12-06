@@ -917,6 +917,7 @@ export function CinemaPlayer({
                 onModeChange: setPlayerMode,
                 isPlaying,
                 onTogglePlay: setIsPlaying,
+                reloadKey,
               })
             : children}
         </div>

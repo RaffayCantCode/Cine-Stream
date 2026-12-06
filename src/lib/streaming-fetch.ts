@@ -34,19 +34,19 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 4",
-    baseUrl: "https://vidfast.pro",
+    baseUrl: "https://vidfast.vc",
     type: "vidrift",
     quality: "Good",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://vidfast.pro",
+    healthCheckUrl: "https://vidfast.vc",
   },
   {
     name: "Source 5",
-    baseUrl: "https://autoembed.co",
+    baseUrl: "https://autoembed.me",
     type: "autoembed",
     quality: "Ok",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://autoembed.co",
+    healthCheckUrl: "https://autoembed.me",
   },
   {
     name: "Source 6",
@@ -90,7 +90,7 @@ function buildEmbedUrl(
   switch (api.type) {
     case "vidy":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisode=false&episodeSelector=false&autoplayNextEpisode=false`;
 
     case "embedmaster": {
       const baseEmbed =
@@ -109,8 +109,8 @@ function buildEmbedUrl(
       return `${api.baseUrl}/watch/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 
     case "vidbolt":
-      if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
+      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisodeButton=false&episodesButton=false`;
 
     case "vidlink":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
@@ -118,7 +118,7 @@ function buildEmbedUrl(
 
     case "vidrift":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextButton=false&autoNext=false`;
 
     case "vidsrc":
       if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
@@ -138,7 +138,7 @@ function buildEmbedUrl(
 
     case "vidnest":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextepisode=hide&prevepisode=hide`;
 
     default:
       return "";
@@ -199,17 +199,30 @@ export async function checkSourceHealth(): Promise<Record<string, { status: "onl
       try {
         const res = await fetch(api.healthCheckUrl || api.baseUrl, {
           method: "HEAD",
-          signal: AbortSignal.timeout(3000),
+          redirect: "follow",
+          signal: AbortSignal.timeout(5000),
         });
         results[api.type] = {
           status: res.ok || res.status < 500 ? "online" : "offline",
           latency: Date.now() - start,
         };
       } catch {
-        results[api.type] = {
-          status: "offline",
-          latency: Date.now() - start,
-        };
+        try {
+          const fallbackRes = await fetch(api.healthCheckUrl || api.baseUrl, {
+            method: "GET",
+            redirect: "follow",
+            signal: AbortSignal.timeout(5000),
+          });
+          results[api.type] = {
+            status: fallbackRes.ok || fallbackRes.status < 500 ? "online" : "offline",
+            latency: Date.now() - start,
+          };
+        } catch {
+          results[api.type] = {
+            status: "offline",
+            latency: Date.now() - start,
+          };
+        }
       }
     })
   );

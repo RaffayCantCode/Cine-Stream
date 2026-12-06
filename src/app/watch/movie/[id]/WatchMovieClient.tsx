@@ -12,6 +12,7 @@ import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
 import { getSiteSettings } from "@/lib/user-settings";
+import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 interface Movie {
   id: number;
@@ -35,15 +36,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       router.replace(`/movie/${movieId}?autoplay=1`);
     }
   }, [movieId, router]);
-  const [movie, setMovie] = useState<Movie | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = sessionStorage.getItem(`cinestream_movie_${movieId}`);
-        if (cached) return JSON.parse(cached);
-      } catch {}
-    }
-    return null;
-  });
+  const [movie, setMovie] = useState<Movie | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [sourceConfig, setSourceConfig] = useState<SourceConfigEntry[] | null>(null);
@@ -177,6 +170,15 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       try {
         let activeMovie = movie;
         if (!activeMovie) {
+          try {
+            const cached = sessionStorage.getItem(`cinestream_movie_${movieId}`);
+            if (cached) {
+              activeMovie = JSON.parse(cached);
+              setMovie(activeMovie);
+            }
+          } catch {}
+        }
+        if (!activeMovie) {
           activeMovie = await fetchJson<Movie>(`/api/tmdb/movie/${movieId}`);
           setMovie(activeMovie);
         }
@@ -235,24 +237,10 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
     document.title = `Watch ${movie.title} | Cine-Stream`;
   }, [movie]);
 
-  // Preconnect embed domains early for lightning-fast iframe startup
+  // Preconnect & pre-warm embed domains early for lightning-fast, reliable iframe startup
   useEffect(() => {
-    const domains = [
-      "https://embedmaster.link",
-      "https://www.vidy.st",
-      "https://vidbolt.xyz",
-      "https://vidfast.pro",
-      "https://autoembed.co",
-      "https://vidsrc.sh",
-    ];
-    domains.forEach((href) => {
-      if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
-        const link = document.createElement("link");
-        link.rel = "preconnect";
-        link.href = href;
-        document.head.appendChild(link);
-      }
-    });
+    preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
 
   const posterUrl = movie?.poster_path ? `https://image.tmdb.org/t/p/w500${movie.poster_path}` : null;

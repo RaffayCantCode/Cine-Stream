@@ -40,6 +40,7 @@ import { WatchlistButton } from "@/components/WatchlistButton";
 import { usePageContentReady } from "@/lib/pageLoad";
 import { useTheme } from "@/context/ThemeContext";
 import { useSiteSettings, useWatchedEpisodes } from "@/lib/user-settings";
+import { MOVIE_TV_EMBED_ORIGINS, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 const TV_CHUNK_SIZE = 10;
 
@@ -554,8 +555,9 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
     }
   }, [show, id, router, status, isInlinePlayer]);
 
-  // Prefetch watch route for instant page transition when using dedicated player page
+  // Prefetch watch route & pre-warm embed origins for instant, reliable startup
   useEffect(() => {
+    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
     if (id && !isInlinePlayer) {
       router.prefetch(`/watch/tv/${id}/${playingSeason || 1}/${playingEpisode || 1}`);
     }
