@@ -149,7 +149,7 @@ const StudioLogoMark = memo(function StudioLogoMark({
           }`}
         />
       ) : (
-        <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] sm:text-xs font-black uppercase tracking-[0.16em] text-white/80 group-hover:text-white group-hover:border-white/25 transition-all">
+        <span className="px-2.5 py-1 rounded-lg bg-[#0d0f14]/90 border border-white/15 text-[11px] sm:text-xs font-black uppercase tracking-[0.16em] text-white/90 group-hover:text-white group-hover:border-white/30 shadow-md transition-all">
           {name}
         </span>
       )}
@@ -221,7 +221,7 @@ export const MediaSpecsCard = memo(function MediaSpecsCard({
           <span>
             <span className="text-white font-semibold">{runtimeLabel}</span>
             {endsAtText && (
-              <span className="text-white/45 font-medium">
+              <span className="text-white/60 font-medium">
                 {" "}
                 • Ends {endsAtText}
               </span>
@@ -280,13 +280,13 @@ export const MediaSpecsCard = memo(function MediaSpecsCard({
   return (
     <div className="w-full lg:w-[325px] xl:w-[355px] shrink-0 flex flex-col items-center gap-5 select-text">
       {rows.length > 0 && (
-        <div className="w-full rounded-2xl border border-white/[0.09] bg-white/[0.03] backdrop-blur-2xl divide-y divide-white/[0.07] overflow-hidden shadow-[0_18px_45px_rgba(0,0,0,0.45)]">
+        <div className="w-full rounded-2xl border border-white/[0.12] bg-[#0d0f14]/95 ring-1 ring-inset ring-white/[0.04] divide-y divide-white/[0.08] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.75)]">
           {rows.map((r) => (
             <div
               key={r.label}
-              className="flex items-center justify-between gap-4 px-4 sm:px-5 py-3 text-xs sm:text-[13px]"
+              className="flex items-center justify-between gap-4 px-4 sm:px-5 py-3 text-xs sm:text-[13px] transition-colors hover:bg-white/[0.03]"
             >
-              <span className="text-white/45 font-medium shrink-0">
+              <span className="text-white/60 font-medium shrink-0">
                 {r.label}
               </span>
               <span className="text-white font-semibold text-right truncate">

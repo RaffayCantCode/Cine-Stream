@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback, memo } from "react";
 import type Hls from "hls.js";
 import { Loader2, AlertCircle, Play } from "lucide-react";
 import {
+  invalidateOriginWarmup,
   isOriginWarmed,
   warmEmbedOrigin,
   preconnectEmbedOrigins,
@@ -127,8 +128,24 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   );
   // Start deterministic on SSR & initial client render to avoid hydration mismatch.
   const [isOriginReady, setIsOriginReady] = useState(false);
+  const [autoRetryCount, setAutoRetryCount] = useState(0);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const iframeLoadedRef = useRef(false);
+  const iframeMountedAtRef = useRef<number>(0);
+  const loadWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Pre-warm embed origin in Chromium's credentialed socket pool so the first
+  // Reset auto-recovery state whenever the target URL or explicit reloadKey changes
+  useEffect(() => {
+    setAutoRetryCount(0);
+    setIframeLoaded(false);
+    iframeLoadedRef.current = false;
+    if (loadWatchdogRef.current) {
+      clearTimeout(loadWatchdogRef.current);
+      loadWatchdogRef.current = null;
+    }
+  }, [fallbackIframeUrl, reloadKey]);
+
+  // Pre-warm embed origin in Chromium's cross-site iframe partition so the first
   // iframe navigation never hits a cold DNS/TLS/QUIC reset or connection lost error.
   useEffect(() => {
     if (!fallbackIframeUrl) {
@@ -138,7 +155,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
 
     preconnectEmbedOrigins([fallbackIframeUrl]);
 
-    const forceWarm = reloadKey > 0;
+    const forceWarm = reloadKey > 0 || autoRetryCount > 0;
     if (!forceWarm && isOriginWarmed(fallbackIframeUrl)) {
       setIsOriginReady(true);
       return;
@@ -152,7 +169,58 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     return () => {
       cancelled = true;
     };
-  }, [fallbackIframeUrl, reloadKey]);
+  }, [fallbackIframeUrl, reloadKey, autoRetryCount]);
+
+  // Automatic silent self-healing: if the mounted iframe hangs without firing onLoad
+  // within 7.5s, re-warm the origin and remount automatically (up to 2 retries).
+  useEffect(() => {
+    const shouldMountIframe =
+      useIframeFallback &&
+      Boolean(fallbackIframeUrl) &&
+      (!isAnimePlaySource || isClickUnlocked) &&
+      isOriginReady;
+
+    if (!shouldMountIframe) return;
+
+    iframeMountedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+    setIframeLoaded(false);
+    iframeLoadedRef.current = false;
+
+    if (loadWatchdogRef.current) {
+      clearTimeout(loadWatchdogRef.current);
+      loadWatchdogRef.current = null;
+    }
+
+    if (autoRetryCount >= 2) return;
+
+    loadWatchdogRef.current = setTimeout(() => {
+      loadWatchdogRef.current = null;
+      if (iframeLoadedRef.current) return;
+      if (fallbackIframeUrl) {
+        invalidateOriginWarmup(fallbackIframeUrl);
+      }
+      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
+    }, 7500);
+
+    return () => {
+      if (loadWatchdogRef.current) {
+        clearTimeout(loadWatchdogRef.current);
+        loadWatchdogRef.current = null;
+      }
+    };
+  }, [useIframeFallback, fallbackIframeUrl, isAnimePlaySource, isClickUnlocked, isOriginReady, autoRetryCount]);
+
+  const triggerSilentAutoRetry = useCallback(() => {
+    if (autoRetryCount >= 2) return;
+    if (fallbackIframeUrl) {
+      invalidateOriginWarmup(fallbackIframeUrl);
+    }
+    setIframeLoaded(false);
+    setIsOriginReady(false);
+    setTimeout(() => {
+      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
+    }, 250);
+  }, [autoRetryCount, fallbackIframeUrl]);
 
   const lastSourceKeyRef = useRef(`${server}-${mediaId}-${episode}`);
   useEffect(() => {
@@ -527,57 +595,85 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         style={{ width: "100%", height: "100%" }}
       >
         {effectiveIframeUrl && isOriginReady ? (
-          <iframe
-            key={effectiveIframeUrl}
-            src={effectiveIframeUrl}
-            width="100%"
-            height="100%"
-            frameBorder={0}
-            className="w-full h-full border-0 block pointer-events-auto"
-            style={{ width: "100%", height: "100%", minWidth: "100%", minHeight: "100%", border: 0 }}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-            referrerPolicy="origin"
-            title={title || "Video Stream"}
-            onLoad={(e) => {
-              // If the embedded player had already booted and been playing this episode,
-              // a subsequent top-level iframe load means the user clicked the source's
-              // internal "Next episode" button. Advance Cine-Stream to stay in sync.
-              if (mediaType !== "movie" && hasEmbedBootedRef.current && lastEmbedTimeRef.current > 30) {
-                hasEmbedBootedRef.current = false;
-                lastEmbedTimeRef.current = 0;
-                window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
-                if (onEnded) onEnded();
-                return;
-              }
+          <>
+            <iframe
+              key={`${effectiveIframeUrl}-${autoRetryCount}`}
+              src={effectiveIframeUrl}
+              width="100%"
+              height="100%"
+              frameBorder={0}
+              className="w-full h-full border-0 block pointer-events-auto"
+              style={{ width: "100%", height: "100%", minWidth: "100%", minHeight: "100%", border: 0 }}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="origin"
+              title={title || "Video Stream"}
+              onError={() => {
+                triggerSilentAutoRetry();
+              }}
+              onLoad={(e) => {
+                // Detect instant chrome-error://chromewebdata/ load on cold connection reset (<75ms)
+                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                const elapsed = now - (iframeMountedAtRef.current || now);
+                if (autoRetryCount === 0 && elapsed >= 0 && elapsed < 75) {
+                  triggerSilentAutoRetry();
+                  return;
+                }
 
-              const iframe = e.currentTarget;
-              if (iframe?.contentWindow) {
-                const doc = typeof document !== "undefined" ? (document as any) : {};
-                const isFull = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
-                const sendSync = () => {
-                  try {
-                    iframe.contentWindow?.postMessage({ megaFullscreenState: isFull }, "*");
-                    iframe.contentWindow?.postMessage(JSON.stringify({ megaFullscreenState: isFull }), "*");
-                    iframe.contentWindow?.postMessage({ command: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-                    iframe.contentWindow?.postMessage(JSON.stringify({ command: isFull ? "enterFullscreen" : "exitFullscreen" }), "*");
-                    iframe.contentWindow?.postMessage({ type: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-                    iframe.contentWindow?.postMessage({ event: isFull ? "fullscreen_on" : "fullscreen_off" }, "*");
-                  } catch {}
-                };
-                sendSync();
-                setTimeout(sendSync, 300);
-                setTimeout(sendSync, 1000);
-                setTimeout(sendSync, 2500);
-                setTimeout(sendSync, 5000);
-              }
-            }}
-          />
+                if (loadWatchdogRef.current) {
+                  clearTimeout(loadWatchdogRef.current);
+                  loadWatchdogRef.current = null;
+                }
+                iframeLoadedRef.current = true;
+                setIframeLoaded(true);
+
+                // If the embedded player had already booted and been playing this episode,
+                // a subsequent top-level iframe load means the user clicked the source's
+                // internal "Next episode" button. Advance Cine-Stream to stay in sync.
+                if (mediaType !== "movie" && hasEmbedBootedRef.current && lastEmbedTimeRef.current > 30) {
+                  hasEmbedBootedRef.current = false;
+                  lastEmbedTimeRef.current = 0;
+                  window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
+                  if (onEnded) onEnded();
+                  return;
+                }
+
+                const iframe = e.currentTarget;
+                if (iframe?.contentWindow) {
+                  const doc = typeof document !== "undefined" ? (document as any) : {};
+                  const isFull = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
+                  const sendSync = () => {
+                    try {
+                      iframe.contentWindow?.postMessage({ megaFullscreenState: isFull }, "*");
+                      iframe.contentWindow?.postMessage(JSON.stringify({ megaFullscreenState: isFull }), "*");
+                      iframe.contentWindow?.postMessage({ command: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
+                      iframe.contentWindow?.postMessage(JSON.stringify({ command: isFull ? "enterFullscreen" : "exitFullscreen" }), "*");
+                      iframe.contentWindow?.postMessage({ type: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
+                      iframe.contentWindow?.postMessage({ event: isFull ? "fullscreen_on" : "fullscreen_off" }, "*");
+                    } catch {}
+                  };
+                  sendSync();
+                  setTimeout(sendSync, 300);
+                  setTimeout(sendSync, 1000);
+                  setTimeout(sendSync, 2500);
+                  setTimeout(sendSync, 5000);
+                }
+              }}
+            />
+            {!iframeLoaded && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
+                <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/60">
+                  {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
+                </span>
+              </div>
+            )}
+          </>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
             <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
             <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
-              Connecting to stream...
+              {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
             </span>
           </div>
         )}

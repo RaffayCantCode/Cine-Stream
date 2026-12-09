@@ -340,6 +340,8 @@ export function AnimePlayer({
   const [retryCount, setRetryCount] = useState(0);
   const [iframeReady, setIframeReady] = useState(false);
   const [isOriginReady, setIsOriginReady] = useState(false);
+  const [autoRetryCount, setAutoRetryCount] = useState(0);
+  const iframeMountedAtRef = useRef<number>(0);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -427,14 +429,18 @@ export function AnimePlayer({
     prewarmEmbedOrigins(ANIME_EMBED_ORIGINS);
   }, []);
 
-  // Ensure active source origin is warmed in Chromium's credentialed socket pool before mounting iframe
+  // Ensure active source origin is warmed in Chromium's cross-site iframe partition before mounting iframe
   const activeEmbedTargetUrl = currentSource.provider === "animeplay" ? (liveIframeSrc || currentUrl) : currentUrl;
+  useEffect(() => {
+    setAutoRetryCount(0);
+  }, [activeEmbedTargetUrl, retryCount]);
+
   useEffect(() => {
     if (!activeEmbedTargetUrl) {
       setIsOriginReady(true);
       return;
     }
-    const forceWarm = retryCount > 0;
+    const forceWarm = retryCount > 0 || autoRetryCount > 0;
     if (!forceWarm && isOriginWarmed(activeEmbedTargetUrl)) {
       setIsOriginReady(true);
       return;
@@ -447,7 +453,22 @@ export function AnimePlayer({
     return () => {
       cancelled = true;
     };
-  }, [activeEmbedTargetUrl, retryCount]);
+  }, [activeEmbedTargetUrl, retryCount, autoRetryCount]);
+
+  // Automatic silent self-healing if iframe hangs without loading within 7.5s
+  useEffect(() => {
+    const activeSrc = currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl;
+    if (!activeSrc || !isOriginReady || needsClickUnlock || hasError) return;
+    iframeMountedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (iframeReady || autoRetryCount >= 2) return;
+
+    const timer = setTimeout(() => {
+      invalidateOriginWarmup(activeSrc);
+      setIsOriginReady(false);
+      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
+    }, 7500);
+    return () => clearTimeout(timer);
+  }, [currentSource.provider, liveIframeSrc, currentUrl, isOriginReady, needsClickUnlock, hasError, iframeReady, autoRetryCount]);
 
   const initialProgressRef = useRef(startProgress);
 
@@ -895,7 +916,7 @@ export function AnimePlayer({
         ) : (
           (currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl) && isOriginReady ? (
             <iframe
-              key={`${currentSource.provider}-${retryCount}`}
+              key={`${currentSource.provider}-${retryCount}-${autoRetryCount}`}
               ref={iframeRef}
               src={currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl}
               className="w-full h-full"
@@ -904,12 +925,28 @@ export function AnimePlayer({
               referrerPolicy="origin"
               title={`${animeTitle} - Episode ${episode}`}
               onLoad={() => {
+                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                const elapsed = now - (iframeMountedAtRef.current || now);
+                if (autoRetryCount === 0 && elapsed >= 0 && elapsed < 75) {
+                  const srcUrl = currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl;
+                  if (srcUrl) invalidateOriginWarmup(srcUrl);
+                  setIsOriginReady(false);
+                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
+                  return;
+                }
                 setIsLoading(false);
                 setHasError(false);
                 setIframeReady(true);
                 playbackStartedRef.current = true;
               }}
               onError={() => {
+                if (autoRetryCount < 2) {
+                  const srcUrl = currentSource.provider === "animeplay" ? liveIframeSrc : currentUrl;
+                  if (srcUrl) invalidateOriginWarmup(srcUrl);
+                  setIsOriginReady(false);
+                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
+                  return;
+                }
                 console.warn(`[AnimePlayer] ${currentSource.name} failed to load`);
                 setHasError(true);
                 setIsLoading(false);

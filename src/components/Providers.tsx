@@ -8,6 +8,7 @@ import { WatchlistProvider } from "@/context/WatchlistContext";
 import { SidebarShellProvider } from "@/components/Sidebar";
 
 import { usePathname } from "next/navigation";
+import { PRIMARY_EMBED_ORIGINS, prewarmEmbedOrigins } from "@/lib/embed-warmup";
 
 interface ProvidersProps {
   children: ReactNode;
@@ -62,6 +63,13 @@ function UserActivityHeartbeat() {
 export function Providers({ children }: ProvidersProps) {
   const pathname = usePathname();
   const isWatchPage = pathname?.startsWith("/watch/") || pathname === "/watch";
+
+  // Pre-warm primary streaming embed origins in Chromium's cross-site iframe
+  // partition as soon as the user opens the site fresh (idle background task).
+  useEffect(() => {
+    if (isWatchPage) return;
+    prewarmEmbedOrigins(PRIMARY_EMBED_ORIGINS);
+  }, [isWatchPage]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;

@@ -147,6 +147,8 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
   const [showSources, setShowSources] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [isOriginReady, setIsOriginReady] = useState(false);
+  const [autoRetryCount, setAutoRetryCount] = useState(0);
+  const iframeMountedAtRef = useRef<number>(0);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sourcesMenuRef = useRef<HTMLDivElement>(null);
@@ -200,15 +202,19 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
     prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
 
-  // Ensure the active source origin is warmed in Chromium's credentialed socket pool
+  // Ensure the active source origin is warmed in Chromium's cross-site iframe partition
   // before mounting the iframe, preventing cold ERR_CONNECTION_RESET / ERR_QUIC_PROTOCOL_ERROR.
+  useEffect(() => {
+    setAutoRetryCount(0);
+  }, [currentSource?.url, retryCount]);
+
   useEffect(() => {
     const url = currentSource?.url;
     if (!url) {
       setIsOriginReady(true);
       return;
     }
-    const forceWarm = retryCount > 0;
+    const forceWarm = retryCount > 0 || autoRetryCount > 0;
     if (!forceWarm && isOriginWarmed(url)) {
       setIsOriginReady(true);
       return;
@@ -221,7 +227,22 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
     return () => {
       cancelled = true;
     };
-  }, [currentSource?.url, retryCount]);
+  }, [currentSource?.url, retryCount, autoRetryCount]);
+
+  // Automatic silent self-healing if iframe hangs without firing onLoad within 7.5s
+  useEffect(() => {
+    const url = currentSource?.url;
+    if (!url || !isOriginReady || error) return;
+    iframeMountedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (!isLoading || autoRetryCount >= 2) return;
+
+    const timer = setTimeout(() => {
+      invalidateOriginWarmup(url);
+      setIsOriginReady(false);
+      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
+    }, 7500);
+    return () => clearTimeout(timer);
+  }, [currentSource?.url, isOriginReady, error, isLoading, autoRetryCount]);
 
   const autoPlayTriggeredRef = useRef(false);
 
@@ -573,26 +594,54 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
             </div>
           </div>
         ) : isOriginReady && currentSource?.url ? (
-          <iframe
-            key={`${currentSource.type}-${retryCount}`}
-            ref={iframeRef}
-            src={currentSource.url}
-            width="100%"
-            height="100%"
-            frameBorder={0}
-            className="w-full h-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
-            allowFullScreen={true}
-            referrerPolicy="origin"
-            title={title || "Watch"}
-            onLoad={() => { setIsLoading(false); }}
-            onError={handleIframeError}
-          />
+          <>
+            <iframe
+              key={`${currentSource.type}-${retryCount}-${autoRetryCount}`}
+              ref={iframeRef}
+              src={currentSource.url}
+              width="100%"
+              height="100%"
+              frameBorder={0}
+              className="w-full h-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
+              allowFullScreen={true}
+              referrerPolicy="origin"
+              title={title || "Watch"}
+              onLoad={() => {
+                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                const elapsed = now - (iframeMountedAtRef.current || now);
+                if (autoRetryCount === 0 && elapsed >= 0 && elapsed < 75) {
+                  invalidateOriginWarmup(currentSource.url);
+                  setIsOriginReady(false);
+                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
+                  return;
+                }
+                setIsLoading(false);
+              }}
+              onError={() => {
+                if (autoRetryCount < 2) {
+                  invalidateOriginWarmup(currentSource.url);
+                  setIsOriginReady(false);
+                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
+                  return;
+                }
+                handleIframeError();
+              }}
+            />
+            {isLoading && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
+                <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/60">
+                  {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
+                </span>
+              </div>
+            )}
+          </>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
             <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
             <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
-              Connecting to stream...
+              {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
             </span>
           </div>
         )}
