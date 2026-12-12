@@ -130,15 +130,22 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   const [isOriginReady, setIsOriginReady] = useState(false);
   const [autoRetryCount, setAutoRetryCount] = useState(0);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const iframeLoadedRef = useRef(false);
   const iframeMountedAtRef = useRef<number>(0);
   const loadWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const megaProbeRef = useRef({ hasDuration: false, hasProgress: false });
+  const megaHealCountRef = useRef(0);
+  const [isMegaHealing, setIsMegaHealing] = useState(false);
 
   // Reset auto-recovery state whenever the target URL or explicit reloadKey changes
   useEffect(() => {
     setAutoRetryCount(0);
     setIframeLoaded(false);
+    setIsMegaHealing(false);
     iframeLoadedRef.current = false;
+    megaProbeRef.current = { hasDuration: false, hasProgress: false };
+    megaHealCountRef.current = 0;
     if (loadWatchdogRef.current) {
       clearTimeout(loadWatchdogRef.current);
       loadWatchdogRef.current = null;
@@ -210,17 +217,82 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     };
   }, [useIframeFallback, fallbackIframeUrl, isAnimePlaySource, isClickUnlocked, isOriginReady, autoRetryCount]);
 
+  const maxAutoRetries = isAnimePlaySource ? 3 : 2;
   const triggerSilentAutoRetry = useCallback(() => {
-    if (autoRetryCount >= 2) return;
+    if (autoRetryCount >= maxAutoRetries) return;
     if (fallbackIframeUrl) {
       invalidateOriginWarmup(fallbackIframeUrl);
     }
     setIframeLoaded(false);
     setIsOriginReady(false);
     setTimeout(() => {
-      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
+      setAutoRetryCount((c) => (c < maxAutoRetries ? c + 1 : c));
     }, 250);
-  }, [autoRetryCount, fallbackIframeUrl]);
+  }, [autoRetryCount, maxAutoRetries, fallbackIframeUrl]);
+
+  // ── Source 1 (MegaPlay) silent self-heal for Error Code 232011 ─────────
+  // MegaPlay occasionally boots with a dead/blocked initial stream (JW Player
+  // Error 232011) even though the iframe HTML fired onLoad normally.
+  // MegaPlay's handle-bridge responds to { cmd: "GET_TIME" } with its live
+  // { event: "CURRENT_TIME", time, duration }. If duration stays 0 (manifest
+  // failed) or playback never advances past 1.5s during initial startup, we
+  // silently reload the iframe (and rotate MegaPlay's CDN param on subsequent
+  // attempts) so the error self-heals automatically without manual reload.
+  useEffect(() => {
+    if (!useIframeFallback || !isAnimePlaySource || !isClickUnlocked || !iframeLoaded) return;
+
+    megaProbeRef.current = { hasDuration: false, hasProgress: false };
+
+    const ping = () => {
+      try {
+        iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ cmd: "GET_TIME" }), "*");
+      } catch {}
+    };
+    ping();
+    const pingTimer = setInterval(ping, 800);
+
+    const heal = () => {
+      if (megaHealCountRef.current >= 3) {
+        setIsMegaHealing(false);
+        return;
+      }
+      megaHealCountRef.current += 1;
+      setIsMegaHealing(true);
+      if (fallbackIframeUrl) {
+        invalidateOriginWarmup(fallbackIframeUrl);
+      }
+      iframeLoadedRef.current = false;
+      setIframeLoaded(false);
+      setIsOriginReady(false);
+      setTimeout(() => {
+        setAutoRetryCount((c) => c + 1);
+      }, 200);
+    };
+
+    // Manifest never loaded (duration === 0 after 6s) -> silent reload
+    const deadTimer = setTimeout(() => {
+      if (!megaProbeRef.current.hasDuration) heal();
+    }, 6000);
+
+    // Duration loaded or frame froze on startup (Error 232011 on first segment) -> silent reload
+    const stallTimer = setTimeout(() => {
+      if (
+        megaProbeRef.current.hasDuration &&
+        !megaProbeRef.current.hasProgress &&
+        megaHealCountRef.current < 2
+      ) {
+        heal();
+      } else {
+        setIsMegaHealing(false);
+      }
+    }, 10500);
+
+    return () => {
+      clearInterval(pingTimer);
+      clearTimeout(deadTimer);
+      clearTimeout(stallTimer);
+    };
+  }, [useIframeFallback, isAnimePlaySource, isClickUnlocked, iframeLoaded, fallbackIframeUrl, autoRetryCount]);
 
   const lastSourceKeyRef = useRef(`${server}-${mediaId}-${episode}`);
   useEffect(() => {
@@ -479,12 +551,30 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   const lastEmbedTimeRef = useRef(0);
   const embedDurationRef = useRef(0);
   const rawIframeUrl = liveIframeUrl || fallbackIframeUrl;
+  // On MegaPlay silent retries:
+  // attempt 0 -> default URL, attempt 1 -> fresh reload of default URL (same as manual Reload),
+  // attempt 2 -> ?s=tcdn, attempt 3 -> ?s=bcdn (MegaPlay's built-in alternate CDNs).
+  const retryAdjustedIframeUrl = (() => {
+    if (!rawIframeUrl) return rawIframeUrl;
+    if (!isAnimePlaySource || !rawIframeUrl.includes("megaplay.buzz") || autoRetryCount <= 1) {
+      return rawIframeUrl;
+    }
+    const cdnParam = autoRetryCount === 2 ? "tcdn" : "bcdn";
+    try {
+      const u = new URL(rawIframeUrl);
+      u.searchParams.set("s", cdnParam);
+      return u.toString();
+    } catch {
+      const sep = rawIframeUrl.includes("?") ? "&" : "?";
+      return `${rawIframeUrl}${sep}s=${cdnParam}`;
+    }
+  })();
   const effectiveIframeUrl =
-    rawIframeUrl && rawIframeUrl.includes("embedmaster.link/") && customSubtitle?.url
-      ? `${rawIframeUrl}${rawIframeUrl.includes("?") ? "&" : "?"}sub_url[]=${encodeURIComponent(
+    retryAdjustedIframeUrl && retryAdjustedIframeUrl.includes("embedmaster.link/") && customSubtitle?.url
+      ? `${retryAdjustedIframeUrl}${retryAdjustedIframeUrl.includes("?") ? "&" : "?"}sub_url[]=${encodeURIComponent(
           customSubtitle.url
         )}&sub_label[]=${encodeURIComponent(customSubtitle.label || "Custom Subtitle")}`
-      : rawIframeUrl;
+      : retryAdjustedIframeUrl;
 
   useEffect(() => {
     hasEmbedBootedRef.current = false;
@@ -506,6 +596,27 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         }
       }
       if (!data || typeof data !== "object") return;
+
+      // MegaPlay (Source 1) handle-bridge health probe reply
+      if (
+        data.event === "CURRENT_TIME" &&
+        iframeRef.current?.contentWindow &&
+        e.source === iframeRef.current.contentWindow
+      ) {
+        const dur = Number(data.duration) || 0;
+        const t = Number(data.time) || 0;
+        if (dur > 0) {
+          megaProbeRef.current.hasDuration = true;
+          embedDurationRef.current = dur;
+          setIsMegaHealing(false);
+        }
+        if (dur > 0 && t >= 1.5) {
+          megaProbeRef.current.hasProgress = true;
+          hasEmbedBootedRef.current = true;
+          lastEmbedTimeRef.current = t;
+        }
+        return;
+      }
 
       // Source 1 (EmbedMaster) emits { source: "embedmaster_player", event: "...", info: ... }
       if (data.source === "embedmaster_player") {
@@ -598,6 +709,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           <>
             <iframe
               key={`${effectiveIframeUrl}-${autoRetryCount}`}
+              ref={iframeRef}
               src={effectiveIframeUrl}
               width="100%"
               height="100%"
@@ -660,11 +772,11 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                 }
               }}
             />
-            {!iframeLoaded && (
+            {(!iframeLoaded || isMegaHealing) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
                 <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/60">
-                  {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
+                  {autoRetryCount > 0 || isMegaHealing ? "Reconnecting to stream..." : "Connecting to stream..."}
                 </span>
               </div>
             )}

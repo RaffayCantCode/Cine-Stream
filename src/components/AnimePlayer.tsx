@@ -100,13 +100,19 @@ function buildProviderUrl(
     case "animeplay": {
       if (!primaryId && !malId_) return "";
       const attempt = retryAttempt || 0;
-      const mirrors: string[] = [];
-      if (malId_) {
-        mirrors.push(`https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`);
-      }
-      if (primaryId) {
-        mirrors.push(`https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub`);
-      }
+      const base = malId_
+        ? `https://megaplay.buzz/stream/mal/${malId_}/${episode}/sub`
+        : `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub`;
+      const alt = malId_ && primaryId
+        ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub`
+        : base;
+      const mirrors: string[] = [
+        base,
+        base, // attempt 1: fresh reload of primary mirror (cures cold 232011)
+        `${base}?s=tcdn`,
+        `${base}?s=bcdn`,
+        alt,
+      ];
       return mirrors[attempt % mirrors.length] || "";
     }
     case "vidnest": {
@@ -524,6 +530,69 @@ export function AnimePlayer({
 
   const autoPlayTriggeredRef = useRef(false);
 
+  // ── Source 1 (MegaPlay) silent self-heal ───────────────────────────────
+  // The embed sometimes boots with a dead stream ("Playback failed … Error
+  // Code: 232011") that a reload cures (reload also rotates the mirror).
+  // The error is rendered inside a cross-origin iframe so it can't be read
+  // directly, but the embed answers {cmd:"GET_TIME"} with its real duration.
+  // A duration of 0 after a grace period means the stream never loaded, so we
+  // reload it automatically instead of showing the error to the viewer.
+  const streamProbeRef = useRef({ hasDuration: false, hasProgress: false });
+  const silentHealRef = useRef({ key: "", count: 0 });
+
+  useEffect(() => {
+    if (currentSource.provider !== "animeplay" || !iframeReady || hasError) return;
+
+    const healKey = `${animeId}|${episode}|${currentSource.provider}`;
+    if (silentHealRef.current.key !== healKey) {
+      silentHealRef.current = { key: healKey, count: 0 };
+    }
+    streamProbeRef.current = { hasDuration: false, hasProgress: false };
+
+    const ping = () => {
+      try {
+        iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ cmd: "GET_TIME" }), "*");
+      } catch {}
+    };
+    ping();
+    const pingTimer = setInterval(ping, 800);
+
+    const MAX_SILENT_HEALS = 3;
+    const heal = () => {
+      if (silentHealRef.current.count >= MAX_SILENT_HEALS) return;
+      silentHealRef.current.count += 1;
+      const target = liveIframeSrc || currentUrl;
+      if (target) invalidateOriginWarmup(target);
+      playbackStartedRef.current = false;
+      setIframeReady(false);
+      setIsOriginReady(false);
+      // Bumping retryCount remounts the iframe and rotates the MegaPlay mirror/CDN,
+      // exactly what the manual Reload button does.
+      setRetryCount((c) => c + 1);
+    };
+
+    // Stream never reported a duration -> manifest failed to load (Error 232011).
+    const deadTimer = setTimeout(() => {
+      if (!streamProbeRef.current.hasDuration) heal();
+    }, 6000);
+    // Duration known or poster loaded but playback never advanced past 1.5s -> silent reload.
+    const stallTimer = setTimeout(() => {
+      if (
+        streamProbeRef.current.hasDuration &&
+        !streamProbeRef.current.hasProgress &&
+        silentHealRef.current.count < 2
+      ) {
+        heal();
+      }
+    }, 10500);
+
+    return () => {
+      clearInterval(pingTimer);
+      clearTimeout(deadTimer);
+      clearTimeout(stallTimer);
+    };
+  }, [currentSource.provider, iframeReady, hasError, animeId, episode, retryCount, autoRetryCount, liveIframeSrc, currentUrl]);
+
   // Listen to postMessage for progress + playback-detection events:
   // - VidLink emits video.ended / video.next / video.progress
   // - VidNest / AnimePahe embeds emit { event: "time" | "complete" | "error" }
@@ -532,7 +601,41 @@ export function AnimePlayer({
     const handleMessage = (event: MessageEvent) => {
       if (!event.data) return;
 
-      const data = event.data as Record<string, any>;
+      // Some embeds (MegaPlay) post JSON *strings*; normalise to an object.
+      let data: Record<string, any>;
+      if (typeof event.data === "string") {
+        try {
+          const parsed = JSON.parse(event.data);
+          if (!parsed || typeof parsed !== "object") return;
+          data = parsed;
+        } catch {
+          return;
+        }
+      } else if (typeof event.data === "object") {
+        data = event.data as Record<string, any>;
+      } else {
+        return;
+      }
+
+      // ── MegaPlay (Source 1) player health probe reply ──────────────────
+      if (
+        data.event === "CURRENT_TIME" &&
+        iframeRef.current?.contentWindow &&
+        event.source === iframeRef.current.contentWindow
+      ) {
+        const dur = Number(data.duration) || 0;
+        const t = Number(data.time) || 0;
+        if (dur > 0) streamProbeRef.current.hasDuration = true;
+        if (dur > 0 && t >= 1.5) {
+          streamProbeRef.current.hasProgress = true;
+          markPlaybackStarted();
+        }
+        return;
+      }
+
+      // String payloads are only used for the MegaPlay probe above; keep the
+      // pre-existing behaviour (object messages only) for everything else.
+      if (typeof event.data === "string") return;
 
       // ── VidNest playback signals ────────────────────────────────────────
       const vidTime =
