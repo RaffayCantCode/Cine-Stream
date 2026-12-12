@@ -25,10 +25,6 @@ const BecauseYouWatchedRow = dynamic(
   () => import("@/components/BecauseYouWatchedRow").then((m) => m.BecauseYouWatchedRow),
   { ssr: false }
 );
-const CurrentUpcomingTvRow = dynamic(
-  () => import("@/components/CurrentUpcomingTvRow").then((m) => m.CurrentUpcomingTvRow),
-  { ssr: false }
-);
 const HomeCalendarShortsHub = dynamic(
   () => import("@/components/HomeCalendarShortsHub").then((m) => m.HomeCalendarShortsHub),
   { ssr: false }
@@ -1621,11 +1617,6 @@ export default function Home() {
               isTop10={true}
               seeAllHref="/anime"
             />
-          </LazySection>
-
-          {/* ─── CURRENT & UPCOMING TV SHOWS (16:9 Landscape Row) ─── */}
-          <LazySection show={revealedSections >= 1} placeholderHeight={260}>
-            <CurrentUpcomingTvRow fallbackItems={trendingTvToday} />
           </LazySection>
 
           {/* ─── RELEASE CALENDAR & SHORTS DISCOVERY HUB ─── */}
