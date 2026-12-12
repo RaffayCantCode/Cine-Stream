@@ -105,35 +105,8 @@
   }
 }
 
-/* ============ 1. GLASS (Subtle Liquid Glass Palette) ============ */
+/* ============ 1. LIQUID GLASS ============ */
 @layer base {
-  html.theme-glass.dark {
-    --background: 225 20% 6%;
-    --foreground: 0 0% 98%;
-    --card: 225 18% 10%;
-    --card-foreground: 0 0% 98%;
-    --popover: 225 20% 8%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 225 15% 14%;
-    --secondary-foreground: 0 0% 95%;
-    --muted: 225 15% 12%;
-    --muted-foreground: 220 10% 75%;
-    --accent: 260 85% 65%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 84% 60%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 0 0% 100% / 0.12;
-    --input: 0 0% 100% / 0.08;
-    --ring: 217 91% 60%;
-    --brand-glow-opacity: 0.8;
-    --card-border-opacity: 0.2;
-    --hairline-opacity: 0.15;
-    --safe-card-border: rgba(255, 255, 255, 0.25);
-  }
-
-  /* ============ 1. LIQUID GLASS ============ */
   html.theme-glass,
   html.theme-glass.dark {
     --background: 228 50% 7%;
@@ -150,9 +123,14 @@
     --muted-foreground: 220 20% 75%;
     --accent: 265 89% 68%; /* Liquid Electric Violet */
     --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
     --border: 0 0% 100% / 0.16;
     --input: 0 0% 100% / 0.10;
     --ring: 199 89% 60%;
+    --brand-glow-opacity: 0.8;
+    --card-border-opacity: 0.2;
+    --hairline-opacity: 0.15;
     --safe-card-border: rgba(255, 255, 255, 0.20);
     background-color: #080d1e !important;
     background: #080d1e !important;
@@ -165,7 +143,7 @@
     overflow-x: hidden;
   }
 
-  /* Liquid Luminous Aurora Background Mesh */
+  /* Liquid Luminous Aurora Background Mesh (pure multi-stop radial gradients — zero full-screen blur raster cost) */
   html.theme-glass body::before,
   html.theme-glass.dark body::before {
     content: "";
@@ -175,13 +153,12 @@
     pointer-events: none;
 
     background:
-      radial-gradient(ellipse 55% 45% at 18% 18%, rgba(56, 189, 248, 0.48), transparent 60%),
-      radial-gradient(ellipse 50% 50% at 85% 16%, rgba(168, 85, 247, 0.44), transparent 60%),
-      radial-gradient(ellipse 60% 50% at 52% 52%, rgba(236, 72, 153, 0.28), transparent 62%),
-      radial-gradient(ellipse 55% 50% at 82% 85%, rgba(45, 212, 191, 0.38), transparent 60%),
-      radial-gradient(ellipse 50% 45% at 16% 82%, rgba(99, 102, 241, 0.42), transparent 60%);
+      radial-gradient(ellipse 60% 50% at 18% 18%, rgba(56, 189, 248, 0.36), transparent 65%),
+      radial-gradient(ellipse 55% 55% at 85% 16%, rgba(168, 85, 247, 0.34), transparent 65%),
+      radial-gradient(ellipse 65% 55% at 52% 52%, rgba(236, 72, 153, 0.22), transparent 66%),
+      radial-gradient(ellipse 60% 55% at 82% 85%, rgba(45, 212, 191, 0.28), transparent 65%),
+      radial-gradient(ellipse 55% 50% at 16% 82%, rgba(99, 102, 241, 0.32), transparent 65%);
 
-    filter: blur(48px);
     transform: translate3d(0, 0, 0);
     backface-visibility: hidden;
     contain: strict;
@@ -412,12 +389,10 @@
     z-index: -1;
     pointer-events: none;
     background:
-      radial-gradient(ellipse 75% 60% at 20% 10%, rgba(225, 29, 72, 0.22) 0%, transparent 60%),
-      radial-gradient(ellipse 70% 55% at 85% 20%, rgba(245, 158, 11, 0.20) 0%, transparent 55%),
-      radial-gradient(circle at 50% 90%, rgba(159, 18, 57, 0.20) 0%, transparent 60%);
-    filter: blur(90px);
+      radial-gradient(ellipse 75% 60% at 20% 10%, rgba(225, 29, 72, 0.18) 0%, transparent 65%),
+      radial-gradient(ellipse 70% 55% at 85% 20%, rgba(245, 158, 11, 0.16) 0%, transparent 60%),
+      radial-gradient(circle at 50% 90%, rgba(159, 18, 57, 0.16) 0%, transparent 65%);
     transform: translate3d(0, 0, 0);
-    will-change: transform;
     backface-visibility: hidden;
     contain: strict;
   }
@@ -1021,5 +996,16 @@ textarea,
 @keyframes theme-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up,
+  .animate-route-enter,
+  .animate-page-veil,
+  .animate-capsule-in-right,
+  .animate-capsule-in-down {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 

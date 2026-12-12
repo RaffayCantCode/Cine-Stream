@@ -261,7 +261,13 @@ function cleanAndCapSeasonEpisodes(episodes: any[], season: any, meta?: any): an
     }];
   }
 
-  const knownEpisodeCount = season?.totalEpisodes && season.totalEpisodes > 1 && season.totalEpisodes < 1499 ? season.totalEpisodes : null;
+  const isOngoing = ["RELEASING", "AIRING"].includes(
+    String(season?.status || meta?.anime?.status || "").toUpperCase()
+  );
+  const knownEpisodeCount =
+    !isOngoing && season?.totalEpisodes && season.totalEpisodes > 1 && season.totalEpisodes !== 1500
+      ? season.totalEpisodes
+      : null;
   const isSpecial = ["OVA", "Special"].some(t =>
     (season?.seasonLabel || "").startsWith(t) || (season?.name || "").includes(t)
   );
@@ -402,6 +408,7 @@ export async function GET(
   const seasonNumParam = parseInt(searchParams.get("seasonNum") || "", 10);
   const epStartParam = parseInt(searchParams.get("epStart") || "", 10);
   const epEndParam = parseInt(searchParams.get("epEnd") || "", 10);
+  const autoPaginate = searchParams.get("autoPaginate") === "1";
   const isRangeRequest = !isNaN(epStartParam) && !isNaN(epEndParam) && epStartParam >= 1 && epEndParam >= epStartParam;
 
   try {
@@ -462,10 +469,16 @@ export async function GET(
       if (allParamsProvided) {
         // Warm TMDB show & season episodes in parallel while getAnimeDetails resolves
         void tmdbFetch(`/tv/${clientTmdbId}`).catch(() => null);
-        void fetchTmdbEpisodeData(clientTmdbId!, [clientTmdbSeasonNum!]).catch(() => null);
+        if (!(isRangeRequest && epStartParam > 1 && clientTmdbSeasonNum === 1 && clientEpisodeOffset === 0)) {
+          void fetchTmdbEpisodeData(clientTmdbId!, [clientTmdbSeasonNum!]).catch(() => null);
+        }
 
-        meta = await getAnimeDetails(targetSeasonId, 1500, true).catch(() => null);
-        if (!meta && targetSeasonId !== id) {
+        const detailsBudgetMs = isRangeRequest && epStartParam > 1 ? 900 : 1500;
+        meta = await Promise.race([
+          getAnimeDetails(targetSeasonId, 1500, true).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), detailsBudgetMs)),
+        ]);
+        if (!meta && targetSeasonId !== id && !(isRangeRequest && epStartParam > 1)) {
           meta = await getAnimeDetails(id, 1500, true).catch(() => null);
         }
 
@@ -483,7 +496,7 @@ export async function GET(
           id: targetSeasonId,
           name: seasonNameParam || foundInMeta?.name || meta?.anime?.name || "Unknown",
           seasonLabel: foundInMeta?.seasonLabel || "Episodes",
-          totalEpisodes: (clientTotalEpisodes && clientTotalEpisodes > 0 && clientTotalEpisodes < 1499)
+          totalEpisodes: (clientTotalEpisodes && clientTotalEpisodes > 0 && clientTotalEpisodes !== 1500)
             ? clientTotalEpisodes
             : (foundInMeta?.totalEpisodes || meta?.totalEpisodes || 12),
           isCurrent: true,
@@ -669,6 +682,9 @@ export async function GET(
       }
 
       let resolvedTotalEpisodes: number | null = null;
+      let effectiveIsRangeRequest = isRangeRequest;
+      let effectiveEpStart = isRangeRequest ? epStartParam : 1;
+      let effectiveEpEnd = isRangeRequest ? epEndParam : 0;
       const isTMDBReady = tmdbId != null && !isNaN(tmdbId) && tmdbSeasonNum != null && !isNaN(tmdbSeasonNum);
       let seasonEps: any[] = [];
       let seasonOverview: string | null = null;
@@ -676,19 +692,25 @@ export async function GET(
       const isMovieOrSpecial = ["Movie", "OVA", "Special"].some(t => season.seasonLabel?.startsWith(t)) ||
         (season.format === "MOVIE") ||
         (meta?.anime?.format === "MOVIE" && (season?.totalEpisodes === 1 || !season?.totalEpisodes) && season.format !== "TV");
-      const safeTotalEpisodes = isMovieOrSpecial ? 1 : (season.totalEpisodes && season.totalEpisodes < 1499 && season.totalEpisodes > 1 ? season.totalEpisodes : 1500);
+      const safeTotalEpisodes = isMovieOrSpecial
+        ? 1
+        : (season.totalEpisodes && season.totalEpisodes !== 1500 && season.totalEpisodes > 1 ? season.totalEpisodes : 5000);
 
       if (isTMDBReady && !isMovieOrSpecial) {
         let primarySeasonNum = tmdbSeasonNum || 1;
-        const skipPrimaryPrefetch = Boolean(isRangeRequest && epStartParam > 1 && (curatedItem || !startDateIso));
+        const isSingleEntryFromStart = primarySeasonNum === 1 && episodeOffset === 0;
+        const skipPrimaryPrefetch = Boolean(
+          isRangeRequest && epStartParam > 1 && (curatedItem || !startDateIso || isSingleEntryFromStart)
+        );
         const tmdbShowPromise = tmdbFetch(`/tv/${tmdbId}`)
           .catch(() => tmdbFetch(`/tv/${tmdbId}`).catch(() => null));
         const primaryEpisodesPromise = skipPrimaryPrefetch
           ? Promise.resolve(new Map<string, any>())
           : fetchTmdbEpisodeData(tmdbId, [primarySeasonNum]).catch(() => new Map<string, any>());
+        const overlayTimeoutMs = isRangeRequest && epStartParam > 1 ? 2600 : 4200;
         const overlayEpsPromise = Promise.race([
           getEnrichedEpisodesList(season.id, season.name, safeTotalEpisodes, effectiveMalId, startDateIso, true),
-          new Promise<any[]>((r) => setTimeout(() => r([]), 4500)),
+          new Promise<any[]>((r) => setTimeout(() => r([]), overlayTimeoutMs)),
         ]);
 
         let [showData, primaryEpisodes, overlayEps] = await Promise.all([
@@ -705,8 +727,9 @@ export async function GET(
         }
 
         // Smart start-date alignment for multi-season / split-cour / continuous-season anime on TMDB
+        // Skip on paginated batch fetches (epStart > 1) when already starting at S1 offset 0.
         const targetStartMs = startDateIso ? Date.parse(startDateIso) : NaN;
-        if (!isNaN(targetStartMs) && tmdbSeasonsList.length > 0 && !curatedItem) {
+        if (!isNaN(targetStartMs) && tmdbSeasonsList.length > 0 && !curatedItem && !skipPrimaryPrefetch) {
           const checkEp1 = primaryEpisodes.get(`${primarySeasonNum}-${episodeOffset + 1}`)
             || primaryEpisodes.get(`${primarySeasonNum}-rel-${episodeOffset + 1}`);
           const checkEp1Ms = checkEp1?.air_date ? Date.parse(checkEp1.air_date) : NaN;
@@ -788,18 +811,48 @@ export async function GET(
 
         const currentTmdbSeason = tmdbSeasonsList.find((s: any) => s.season_number === primarySeasonNum);
         const seasonEpisodeCount = currentTmdbSeason?.episode_count || 0;
-        const knownEpisodeCount = season.totalEpisodes && season.totalEpisodes < 1499 && season.totalEpisodes > 1 ? season.totalEpisodes : null;
+        const isOngoingSeries = ["RELEASING", "AIRING"].includes(
+          String(season?.status || meta?.anime?.status || "").toUpperCase()
+        );
+        const nextAiringReleased =
+          meta?.anime?.nextAiringEpisode?.episode && meta.anime.nextAiringEpisode.episode > 1
+            ? meta.anime.nextAiringEpisode.episode - 1
+            : 0;
+        const knownEpisodeCount =
+          season.totalEpisodes && season.totalEpisodes !== 1500 && season.totalEpisodes > 1
+            ? season.totalEpisodes
+            : null;
         const totalTmdbShowEpisodes = tmdbSeasonsList.reduce((sum, s) => sum + (s.episode_count || 0), 0);
         const overlayCount = overlayEps && overlayEps.length > 0 ? Math.max(...overlayEps.map((e: any) => e.episodeNum || 0)) : 0;
+        const isMultiSeasonContinuous = primarySeasonNum === 1 && episodeOffset === 0 && (
+          isOngoingSeries ||
+          (meta?.seasons?.length || 1) <= 1 ||
+          Boolean(curatedItem)
+        );
 
         let dynamicTotalEpisodes: number;
-        if (knownEpisodeCount) {
+        if (isOngoingSeries && isMultiSeasonContinuous) {
+          // Ongoing continuous series like One Piece or Detective Conan: never cap at TMDB Season 1
+          // or a stale count — always expose the full series episode range across all TMDB seasons / AniZip.
+          dynamicTotalEpisodes = Math.max(
+            knownEpisodeCount || 0,
+            overlayCount,
+            totalTmdbShowEpisodes,
+            nextAiringReleased,
+            seasonEpisodeCount,
+            24
+          );
+        } else if (knownEpisodeCount) {
           // A specific season installment with a known count (e.g. Bleach S1=366, Bleach TYBW Part 1=13, AOT S1=25, Naruto=220, Shippuden=500).
           // Strictly preserve the season boundaries — do not inflate from TMDB multi-cour or sequel seasons!
           const maxOverlayAllowed = (overlayCount > knownEpisodeCount && overlayCount <= knownEpisodeCount + 2) ? overlayCount : knownEpisodeCount;
           dynamicTotalEpisodes = Math.max(knownEpisodeCount, maxOverlayAllowed);
-        } else if (overlayCount > 0) {
-          dynamicTotalEpisodes = overlayCount;
+        } else if (overlayCount > 0 || (isMultiSeasonContinuous && totalTmdbShowEpisodes > 0)) {
+          dynamicTotalEpisodes = Math.max(
+            overlayCount,
+            isMultiSeasonContinuous ? totalTmdbShowEpisodes : 0,
+            nextAiringReleased
+          );
         } else if (seasonEpisodeCount > 0) {
           dynamicTotalEpisodes = seasonEpisodeCount;
         } else {
@@ -808,8 +861,17 @@ export async function GET(
 
         resolvedTotalEpisodes = dynamicTotalEpisodes;
 
-        const loopStart = isRangeRequest ? Math.max(1, epStartParam) : 1;
-        const loopEnd = isRangeRequest ? Math.min(dynamicTotalEpisodes, epEndParam) : dynamicTotalEpisodes;
+        // Auto-paginate long anime (>60 eps) when client requested autoPaginate=1 so even direct
+        // cold visits to Naruto Shippuden (500 eps) or One Piece (1180+ eps) return the first 50
+        // episodes immediately with full TMDB metadata instead of timing out across 20+ seasons.
+        if (!effectiveIsRangeRequest && autoPaginate && dynamicTotalEpisodes > 60) {
+          effectiveIsRangeRequest = true;
+          effectiveEpStart = 1;
+          effectiveEpEnd = Math.min(50, dynamicTotalEpisodes);
+        }
+
+        const loopStart = effectiveIsRangeRequest ? Math.max(1, effectiveEpStart) : 1;
+        const loopEnd = effectiveIsRangeRequest ? Math.min(dynamicTotalEpisodes, effectiveEpEnd) : dynamicTotalEpisodes;
 
         const tmdbEpisodes = primaryEpisodes;
 
@@ -831,8 +893,8 @@ export async function GET(
         // this fetches every TMDB season overlapping the batch in parallel with a generous timeout
         // so episodes never fall back to generic "Episode N" titles or banner placeholders!
         const neededSeasons = new Set<number>();
-        const maxSecondarySeasons = isRangeRequest ? 8 : (overlayHasRichCoverage ? 4 : 10);
-        for (let i = loopStart; i <= Math.min(loopEnd, 1500); i++) {
+        const maxSecondarySeasons = effectiveIsRangeRequest ? 8 : (overlayHasRichCoverage ? 4 : 10);
+        for (let i = loopStart; i <= Math.min(loopEnd, 5000); i++) {
           const mapped = mapRelativeToTmdb(episodeOffset + i, primarySeasonNum, tmdbSeasonsList);
           const alreadyLoadedPrimary = !skipPrimaryPrefetch && mapped.seasonNumber === primarySeasonNum && primaryEpisodes.size > 0;
           if (!alreadyLoadedPrimary) {
@@ -879,7 +941,7 @@ export async function GET(
         }
 
         if (tmdbEpisodes.size === 0 && overlayEps.length > 0) {
-          const filteredOverlay = isRangeRequest
+          const filteredOverlay = effectiveIsRangeRequest
             ? overlayEps.filter((ep) => ep.episodeNum >= loopStart && ep.episodeNum <= loopEnd)
             : overlayEps;
           seasonEps = filteredOverlay.map((ep) => {
@@ -936,8 +998,8 @@ export async function GET(
             });
           }
 
-          if (!isRangeRequest && overlayEps && overlayEps.length > 0) {
-            const capLimit = knownEpisodeCount && knownEpisodeCount > 1 ? knownEpisodeCount : (isMovieOrSpecial ? 1 : 1500);
+          if (!effectiveIsRangeRequest && overlayEps && overlayEps.length > 0) {
+            const capLimit = knownEpisodeCount && knownEpisodeCount > 1 && !isOngoingSeries ? knownEpisodeCount : (isMovieOrSpecial ? 1 : 5000);
             const maxOverlayNum = Math.min(Math.max(...overlayEps.map(e => e.episodeNum || 0)), capLimit);
             const currentMaxNum = seasonEps.length;
             if (maxOverlayNum > currentMaxNum) {
@@ -1078,7 +1140,14 @@ export async function GET(
         season?.format === "MOVIE" ||
         (meta?.anime?.format === "MOVIE" && (!season?.format || season?.format === "MOVIE") && (season?.totalEpisodes === 1 || !season?.totalEpisodes));
 
-      const finalKnownCount = isExplicitMovieFinal ? 1 : (season?.totalEpisodes && season.totalEpisodes > 1 && season.totalEpisodes < 1499 ? season.totalEpisodes : null);
+      const isOngoingFinal = ["RELEASING", "AIRING"].includes(
+        String(season?.status || meta?.anime?.status || "").toUpperCase()
+      );
+      const finalKnownCount = isExplicitMovieFinal
+        ? 1
+        : (!isOngoingFinal && season?.totalEpisodes && season.totalEpisodes > 1 && season.totalEpisodes !== 1500
+            ? season.totalEpisodes
+            : null);
       if (isExplicitMovieFinal) {
         seasonEps = seasonEps.slice(0, 1);
       } else if (finalKnownCount && finalKnownCount > 0) {
@@ -1088,12 +1157,18 @@ export async function GET(
       const fullTotalEpisodes =
         resolvedTotalEpisodes ??
         finalKnownCount ??
-        (season?.totalEpisodes && season.totalEpisodes < 1499 ? season.totalEpisodes : null) ??
-        (meta?.totalEpisodes && meta.totalEpisodes < 1499 ? meta.totalEpisodes : null) ??
+        (season?.totalEpisodes && season.totalEpisodes !== 1500 ? season.totalEpisodes : null) ??
+        (meta?.totalEpisodes && meta.totalEpisodes !== 1500 ? meta.totalEpisodes : null) ??
         seasonEps.length;
 
-      if (isRangeRequest && !isExplicitMovieFinal) {
-        seasonEps = seasonEps.filter((ep: any) => ep.episodeNum >= epStartParam && ep.episodeNum <= epEndParam);
+      if (!effectiveIsRangeRequest && !isExplicitMovieFinal && autoPaginate && fullTotalEpisodes > 60 && seasonEps.length > 50) {
+        effectiveIsRangeRequest = true;
+        effectiveEpStart = 1;
+        effectiveEpEnd = Math.min(50, fullTotalEpisodes);
+      }
+
+      if (effectiveIsRangeRequest && !isExplicitMovieFinal) {
+        seasonEps = seasonEps.filter((ep: any) => ep.episodeNum >= effectiveEpStart && ep.episodeNum <= effectiveEpEnd);
       }
 
       const resPayload = {
@@ -1101,9 +1176,9 @@ export async function GET(
         data: {
           episodes: seasonEps,
           totalEpisodes: Math.max(fullTotalEpisodes, seasonEps.length),
-          isPaginated: isRangeRequest,
-          rangeStart: isRangeRequest ? epStartParam : 1,
-          rangeEnd: isRangeRequest ? Math.min(epEndParam, Math.max(fullTotalEpisodes, seasonEps.length)) : Math.max(fullTotalEpisodes, seasonEps.length),
+          isPaginated: effectiveIsRangeRequest,
+          rangeStart: effectiveIsRangeRequest ? effectiveEpStart : 1,
+          rangeEnd: effectiveIsRangeRequest ? Math.min(effectiveEpEnd, Math.max(fullTotalEpisodes, seasonEps.length)) : Math.max(fullTotalEpisodes, seasonEps.length),
           seasonOverview,
         },
       };

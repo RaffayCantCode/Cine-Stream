@@ -1,12 +1,15 @@
 "use client";
 
-import { memo, useEffect, useState, useMemo } from "react";
+import { memo, useEffect, useState, useMemo, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Play, Info, Star, Calendar, Sparkles } from "lucide-react";
 import { isTmdbAnime, cn } from "@/lib/utils";
 import { WatchlistButton } from "@/components/WatchlistButton";
 import { useTheme } from "@/context/ThemeContext";
 import { useSiteSettings } from "@/lib/user-settings";
+import { prefetchMediaDetails } from "@/lib/media-preview-cache";
+import { preloadAnimePageData } from "@/lib/anime-cache";
 
 interface MediaItem {
   id: number | string;
@@ -104,6 +107,11 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
         return null;
     }
   }, [activeTheme]);
+
+  const router = useRouter();
+  const { settings: siteSettings } = useSiteSettings();
+  const isInlinePlayer = siteSettings.playerStyle === "inline";
+  const [highResLoaded, setHighResLoaded] = useState(false);
 
   const [usePoster, setUsePoster] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -250,10 +258,60 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
     };
   }, [isAnime, tmdbArtwork.backdropUrl, item?.backdrop_path, item?.poster_path, title, cacheKey]);
 
-  if (!item) return null;
+  const resolveHighResImageUrl = (path?: string | null) =>
+    path
+      ? path.startsWith("http")
+        ? path
+        : `https://image.tmdb.org/t/p/original${path}`
+      : null;
 
-  let link = (item as any).targetUrl || (item as any).target_url;
-  if (!link) {
+  const resolveFastImageUrl = (path?: string | null) =>
+    path
+      ? path.startsWith("http")
+        ? path.includes("/original/")
+          ? path.replace("/original/", "/w1280/")
+          : path
+        : `https://image.tmdb.org/t/p/w1280${path}`
+      : null;
+
+  const isPortraitPoster = (url?: string | null) =>
+    !!url && (url.includes("/cover/") || url.includes("/media/anime/cover/"));
+
+  const hasGenuineBackdrop =
+    item?.backdrop_path &&
+    item.backdrop_path !== item.poster_path &&
+    !isPortraitPoster(item.backdrop_path);
+
+  const backdropSource =
+    tmdbArtwork.backdropUrl ||
+    (hasGenuineBackdrop ? item?.backdrop_path : null) ||
+    (!usePoster ? item?.backdrop_path : item?.poster_path);
+
+  const fastBackdropUrl = resolveFastImageUrl(backdropSource);
+  const highResBackdropUrl = resolveHighResImageUrl(backdropSource);
+  const posterUrl =
+    tmdbArtwork.posterUrl ||
+    (item?.poster_path
+      ? item.poster_path.startsWith("http")
+        ? item.poster_path
+        : `https://image.tmdb.org/t/p/w780${item.poster_path}`
+      : null);
+
+  useEffect(() => {
+    setHighResLoaded(false);
+    if (!highResBackdropUrl || typeof window === "undefined") return;
+
+    const img = new window.Image();
+    img.src = highResBackdropUrl;
+    if (img.complete) {
+      setHighResLoaded(true);
+      return;
+    }
+    img.onload = () => setHighResLoaded(true);
+  }, [highResBackdropUrl]);
+
+  let link = (item as any)?.targetUrl || (item as any)?.target_url;
+  if (!link && item) {
     if (anilistId || item.media_type === "anime") {
       const animeId = anilistId || item.id;
       link = `/anime/${animeId}`;
@@ -264,9 +322,24 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
     }
   }
 
+  const warmHeroTarget = useCallback(() => {
+    if (!item || !link) return;
+    if (link.startsWith("/anime/")) {
+      const targetId = link.slice(7).split(/[/?#]/)[0];
+      if (targetId) preloadAnimePageData(targetId, item);
+    } else if (link.startsWith("/tv/")) {
+      const targetId = link.slice(4).split(/[/?#]/)[0];
+      prefetchMediaDetails("tv", targetId || item.id, item);
+    } else if (link.startsWith("/movie/")) {
+      const targetId = link.slice(7).split(/[/?#]/)[0];
+      prefetchMediaDetails("movie", targetId || item.id, item);
+    }
+    router.prefetch(link);
+  }, [item, link, router]);
+
+  if (!item) return null;
+
   // Direct watch link (routes to inline details-page player or dedicated /watch page)
-  const { settings: siteSettings } = useSiteSettings();
-  const isInlinePlayer = siteSettings.playerStyle === "inline";
   let watchLink = link;
   if (isInlinePlayer) {
     if (anilistId || item.media_type === "anime") {
@@ -290,63 +363,6 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
 
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
   const rating = item.vote_average ?? 0;
-
-  const resolveHighResImageUrl = (path?: string | null) =>
-    path
-      ? path.startsWith("http")
-        ? path
-        : `https://image.tmdb.org/t/p/original${path}`
-      : null;
-
-  const resolveFastImageUrl = (path?: string | null) =>
-    path
-      ? path.startsWith("http")
-        ? path.includes("/original/")
-          ? path.replace("/original/", "/w1280/")
-          : path
-        : `https://image.tmdb.org/t/p/w1280${path}`
-      : null;
-
-  const eventuallyOptimizable = (url?: string | null) =>
-    !!url && !/(anilist\.co|myanimelist\.net|kitsu\.app|media\.kitsu\.io|media\.kitsu\.app)/i.test(url);
-
-  const isPortraitPoster = (url?: string | null) =>
-    !!url && (url.includes("/cover/") || url.includes("/media/anime/cover/"));
-
-  const hasGenuineBackdrop =
-    item?.backdrop_path &&
-    item.backdrop_path !== item.poster_path &&
-    !isPortraitPoster(item.backdrop_path);
-
-  const backdropSource =
-    tmdbArtwork.backdropUrl ||
-    (hasGenuineBackdrop ? item.backdrop_path : null) ||
-    (!usePoster ? item.backdrop_path : item.poster_path);
-
-  const fastBackdropUrl = resolveFastImageUrl(backdropSource);
-  const highResBackdropUrl = resolveHighResImageUrl(backdropSource);
-  const posterUrl =
-    tmdbArtwork.posterUrl ||
-    (item.poster_path
-      ? item.poster_path.startsWith("http")
-        ? item.poster_path
-        : `https://image.tmdb.org/t/p/w780${item.poster_path}`
-      : null);
-
-  const [highResLoaded, setHighResLoaded] = useState(false);
-
-  useEffect(() => {
-    setHighResLoaded(false);
-    if (!highResBackdropUrl || typeof window === "undefined") return;
-
-    const img = new window.Image();
-    img.src = highResBackdropUrl;
-    if (img.complete) {
-      setHighResLoaded(true);
-      return;
-    }
-    img.onload = () => setHighResLoaded(true);
-  }, [highResBackdropUrl]);
 
   const isPosterOnly =
     isAnime &&
@@ -573,6 +589,8 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
             <Link
               href={watchLink}
               prefetch={true}
+              onMouseEnter={warmHeroTarget}
+              onPointerDown={warmHeroTarget}
               className="inline-flex items-center gap-2 bg-white hover:bg-white/90 active:scale-95 text-black font-extrabold px-6 sm:px-7 py-3.5 rounded-2xl text-xs sm:text-sm transition-all duration-300 shadow-[0_10px_28px_rgba(255,255,255,0.25)] hover:scale-[1.03] cursor-pointer"
             >
               <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
@@ -589,6 +607,9 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
 
             <Link
               href={link}
+              onMouseEnter={warmHeroTarget}
+              onPointerDown={warmHeroTarget}
+              onFocus={warmHeroTarget}
               className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 active:scale-95 text-white font-bold px-5 py-3.5 rounded-2xl text-xs sm:text-sm transition-all duration-200 border border-white/20 backdrop-blur-md shadow-md"
             >
               <Info className="w-4 h-4" />

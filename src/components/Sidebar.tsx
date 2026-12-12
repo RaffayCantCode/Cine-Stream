@@ -20,7 +20,6 @@ import {
   Settings,
 } from "lucide-react";
 import { createContext, useContext, memo, useEffect, useState, useRef, useMemo, type ReactNode } from "react";
-import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useSession, signIn, signOut } from "next-auth/react";
 import { useWatchlist } from "@/context/WatchlistContext";
@@ -385,10 +384,8 @@ const SidebarInner = memo(function SidebarInner() {
                   )}
                 >
                   {isActive && (
-                    <motion.div
-                      layoutId="classic-sidebar-pill"
-                      className="absolute inset-0 rounded-xl -z-10 bg-white/[0.11] border border-white/[0.18] shadow-sm"
-                      transition={{ type: "spring", stiffness: 420, damping: 36 }}
+                    <div
+                      className="absolute inset-0 rounded-xl -z-10 bg-white/[0.11] border border-white/[0.18] shadow-sm transition-all duration-200"
                     />
                   )}
 

@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Star, Film, Tv, Play } from "lucide-react";
 import { isTmdbAnime, cn } from "@/lib/utils";
-import { cacheMediaPreview } from "@/lib/media-preview-cache";
+import { prefetchMediaDetails } from "@/lib/media-preview-cache";
+import { preloadAnimePageData } from "@/lib/anime-cache";
 
 interface MediaItem {
   id: number | string;
@@ -66,27 +67,21 @@ export function GridMediaCard({ item, index = 0, action, className }: GridMediaC
 
   const initialPosterUrl = getTmdbImageUrl(item.poster_path);
 
-  // Warm dynamic detail routes on intent (see MediaCard for rationale).
+  // Warm dynamic detail routes + API payloads on intent (see MediaCard).
   const warmedRef = useRef(false);
   const warmDestination = useCallback(() => {
     if (warmedRef.current || !link?.startsWith("/")) return;
     warmedRef.current = true;
 
-    const previewType = link.startsWith("/tv/")
-      ? "tv"
-      : link.startsWith("/movie/")
-      ? "movie"
-      : null;
-
-    if (previewType) {
-      cacheMediaPreview(item, previewType);
-
-      if (item.backdrop_path && typeof window !== "undefined") {
-        const img = new window.Image();
-        img.src = item.backdrop_path.startsWith("http")
-          ? item.backdrop_path
-          : `https://image.tmdb.org/t/p/w1280${item.backdrop_path}`;
-      }
+    if (link.startsWith("/tv/")) {
+      const targetId = link.slice(4).split(/[/?#]/)[0];
+      prefetchMediaDetails("tv", targetId || item.id, item);
+    } else if (link.startsWith("/movie/")) {
+      const targetId = link.slice(7).split(/[/?#]/)[0];
+      prefetchMediaDetails("movie", targetId || item.id, item);
+    } else if (link.startsWith("/anime/")) {
+      const targetId = link.slice(7).split(/[/?#]/)[0];
+      if (targetId) preloadAnimePageData(targetId, item);
     }
 
     router.prefetch(link);
@@ -99,7 +94,7 @@ export function GridMediaCard({ item, index = 0, action, className }: GridMediaC
     warmTimerRef.current = setTimeout(() => {
       warmTimerRef.current = null;
       warmDestination();
-    }, 350);
+    }, 120);
   }, [warmDestination]);
   const cancelScheduledWarm = useCallback(() => {
     if (warmTimerRef.current) {

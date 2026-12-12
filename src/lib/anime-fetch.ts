@@ -973,10 +973,16 @@ export async function getAnimeDetails(
     if (keys.length) aniZipEpisodeCount = Math.max(Math.max(...keys) - aniZipStartOffset, 1);
   }
 
+  const nextAiringReleasedCount =
+    media.nextAiringEpisode?.episode && media.nextAiringEpisode.episode > 1
+      ? media.nextAiringEpisode.episode - 1
+      : null;
+
   const resolvedMediaEpisodes = isMovie ? 1 : (
     (typeof media.episodes === "number" && media.episodes > 0 ? media.episodes : null) ||
-    aniZipEpisodeCount ||
-    (media.nextAiringEpisode?.episode ? media.nextAiringEpisode.episode - 1 : null) ||
+    (aniZipEpisodeCount && nextAiringReleasedCount
+      ? Math.max(aniZipEpisodeCount, nextAiringReleasedCount)
+      : aniZipEpisodeCount || nextAiringReleasedCount) ||
     (anime.episodes?.sub && anime.episodes.sub > 0 ? anime.episodes.sub : null) ||
     (anime.status === "RELEASING" ? 1500 : 12)
   );
@@ -1059,7 +1065,7 @@ export async function getAnimeDetails(
   // Fetch TMDB logo + backdrop in parallel (tightly time-boxed: client useMediaLogo also resolves logos asynchronously).
   if (tmdbId) {
     try {
-      const artworkBudgetMs = anime.bannerImage ? 550 : 950;
+      const artworkBudgetMs = anime.bannerImage ? 350 : 700;
       const [imgRes, showData] = await withDeadline<[any, any]>(
         Promise.all([
           tmdbFetch(`/${isMovie ? "movie" : "tv"}/${tmdbId}/images`, { include_image_language: "en,null,ja" }).catch(() => null),
@@ -1237,7 +1243,7 @@ export async function fetchEpisodesFromAniZip(
     if (!json?.episodes) return null;
 
     const isMovie = (json.mappings?.type || "").toUpperCase() === "MOVIE";
-    const maxEp = isMovie ? 1 : (seasonCap && seasonCap > 1 ? seasonCap : 1500);
+    const maxEp = isMovie ? 1 : (seasonCap && seasonCap > 1 && seasonCap !== 1500 ? seasonCap : 5000);
     const eps: EpisodeDetail[] = [];
 
     for (const key of Object.keys(json.episodes)) {

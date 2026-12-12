@@ -190,9 +190,42 @@ export async function fetchJson<T = unknown>(
       pruneCache();
 
       if (typeof window !== "undefined") {
-        try {
-          sessionStorage.setItem(`fj_${cacheKey}`, JSON.stringify(entry));
-        } catch {}
+        const serialized = JSON.stringify(entry);
+        // Skip persisting huge payloads (>450KB) to avoid evicting detail caches
+        if (serialized.length <= 450_000) {
+          try {
+            sessionStorage.setItem(`fj_${cacheKey}`, serialized);
+          } catch {
+            // Evict expired or oldest fj_* entries on quota overflow and retry once
+            try {
+              const now = Date.now();
+              const fjKeys: string[] = [];
+              for (let i = 0; i < sessionStorage.length; i++) {
+                const k = sessionStorage.key(i);
+                if (k && k.startsWith("fj_")) fjKeys.push(k);
+              }
+              let freed = 0;
+              for (const k of fjKeys) {
+                try {
+                  const p = JSON.parse(sessionStorage.getItem(k) || "null");
+                  if (!p || !p.expires || p.expires <= now) {
+                    sessionStorage.removeItem(k);
+                    freed++;
+                  }
+                } catch {
+                  sessionStorage.removeItem(k);
+                  freed++;
+                }
+              }
+              if (freed === 0) {
+                for (const k of fjKeys.slice(0, Math.max(8, Math.ceil(fjKeys.length / 3)))) {
+                  sessionStorage.removeItem(k);
+                }
+              }
+              sessionStorage.setItem(`fj_${cacheKey}`, serialized);
+            } catch {}
+          }
+        }
       }
     }
 

@@ -376,10 +376,19 @@ function readCachedAnimeMeta(id: string, initialData?: any): CachedAnimeMetaResu
   }
 }
 
+interface CachedSeasonEpisodes {
+  episodes: Episode[];
+  seasonOverview: string | null;
+  totalEpisodes?: number | null;
+  isPaginated?: boolean;
+  rangeStart?: number;
+  rangeEnd?: number;
+}
+
 function readCachedSeasonEpisodes(
   id: string,
   seasonId: string
-): { episodes: Episode[]; seasonOverview: string | null } | null {
+): CachedSeasonEpisodes | null {
   if (typeof window === "undefined" || !id || !seasonId) return null;
   try {
     const key = animeEpisodesCacheKey(id, seasonId);
@@ -395,6 +404,10 @@ function readCachedSeasonEpisodes(
         return {
           episodes: p.episodes as Episode[],
           seasonOverview: p.seasonOverview || null,
+          totalEpisodes: typeof p.totalEpisodes === "number" && p.totalEpisodes > 0 ? p.totalEpisodes : null,
+          isPaginated: Boolean(p.isPaginated),
+          rangeStart: typeof p.rangeStart === "number" ? p.rangeStart : 1,
+          rangeEnd: typeof p.rangeEnd === "number" ? p.rangeEnd : p.episodes.length,
         };
       }
       sessionStorage.removeItem(key);
@@ -403,7 +416,7 @@ function readCachedSeasonEpisodes(
   return null;
 }
 
-const PALETTE_TIMEOUT_MS = 1200;
+const PALETTE_TIMEOUT_MS = 550;
 
 // Direct browser fallback from residential IP when server API is blocked or unreachable
 async function clientFetchAnimeFallback(
@@ -806,7 +819,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   const initSnapshotRef = useRef<{
     meta: CachedAnimeMetaResult | null;
     targetSeasonId: string;
-    episodesData: { episodes: Episode[]; seasonOverview: string | null } | null;
+    episodesData: CachedSeasonEpisodes | null;
     palette: CoverPalette | null;
   } | null>(null);
 
@@ -904,9 +917,23 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   } = useWatchedEpisodes("anime", activeSeasonWatchedId, 1);
   const [episodePage, setEpisodePage] = useState(1);
   const [listChunkIndex, setListChunkIndex] = useState(0);
-  const [seasonTotalEpisodes, setSeasonTotalEpisodes] = useState<number | null>(null);
+  const [seasonTotalEpisodes, setSeasonTotalEpisodes] = useState<number | null>(() => {
+    const fromEps = mountSnapshot.episodesData?.totalEpisodes;
+    if (fromEps && fromEps > 0) return fromEps;
+    const metaTot = mountSnapshot.meta?.anime?.totalEpisodes;
+    if (metaTot && metaTot > 0 && metaTot !== 1500) return metaTot;
+    return null;
+  });
   const [rangeLoading, setRangeLoading] = useState(false);
-  const loadedRangesRef = useRef<Set<string>>(new Set());
+  const loadedRangesRef = useRef<Set<string>>(
+    new Set(
+      mountSnapshot.episodesData?.isPaginated && mountSnapshot.episodesData?.episodes?.length
+        ? [
+            `${String(mountSnapshot.targetSeasonId || id)}:${mountSnapshot.episodesData.rangeStart || 1}-${mountSnapshot.episodesData.rangeEnd || mountSnapshot.episodesData.episodes.length}`,
+          ]
+        : []
+    )
+  );
   const inFlightRangesRef = useRef<Set<string>>(new Set());
   const [paletteState, setPaletteState] = useState<{
     id: string;
@@ -1325,13 +1352,14 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   useEffect(() => {
     const knownTotal = seasonTotalEpisodes || dedupedCurrentEps.length;
     const gridSize = knownTotal > 500 ? 50 : 25;
+    const listChunkSize = knownTotal > 300 ? 25 : knownTotal > 100 ? 20 : 10;
     if (hasActiveProgress && Number(playingSeason) === Number(currentSeasonNumber) && playingEpisode) {
       const targetPage = Math.floor((playingEpisode - 1) / gridSize) + 1;
       setEpisodePage(targetPage);
-      setListChunkIndex(Math.floor((playingEpisode - 1) / 10));
+      setListChunkIndex(Math.floor((playingEpisode - 1) / listChunkSize));
     } else if (selectedEp?.episodeNum) {
       setEpisodePage(Math.floor((selectedEp.episodeNum - 1) / gridSize) + 1);
-      setListChunkIndex(Math.floor((selectedEp.episodeNum - 1) / 10));
+      setListChunkIndex(Math.floor((selectedEp.episodeNum - 1) / listChunkSize));
     }
     // Note: intentionally NOT depending on dedupedCurrentEps.length or selectedEp object identity
     // so loading a new modular batch on Page 2+ never snaps the user back to Page 1!
@@ -1357,6 +1385,16 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       if (cachedEpData?.episodes?.length) {
         ++episodeRequestRef.current;
         episodeAbortRef.current?.abort();
+        const cachedTotal =
+          cachedEpData.totalEpisodes && cachedEpData.totalEpisodes > cachedEpData.episodes.length
+            ? cachedEpData.totalEpisodes
+            : cachedEpData.episodes.length;
+        setSeasonTotalEpisodes(cachedTotal);
+        if (cachedEpData.isPaginated || cachedTotal > cachedEpData.episodes.length) {
+          loadedRangesRef.current.add(
+            `${seasonId}:${cachedEpData.rangeStart || 1}-${cachedEpData.rangeEnd || cachedEpData.episodes.length}`
+          );
+        }
         setEpisodes(prev => {
           const other = prev.filter(e => String(e.seasonId) !== String(seasonId));
           return [...other, ...cachedEpData.episodes].sort((a, b) => a.episodeNum - b.episodeNum);
@@ -1397,8 +1435,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       const sName = getSafeAnimeTitle(
         hints.seasonName || (matchingSeason as any)?.name || (matchingSeason as any)?.title || meta?.name || ""
       );
-      const sTot = hints.totalEpisodes || (matchingSeason as any)?.totalEpisodes || (matchingSeason as any)?.episodes || meta?.totalEpisodes || 0;
-      const isLongAnime = sTot > 60;
+      const rawTot = hints.totalEpisodes || (matchingSeason as any)?.totalEpisodes || (matchingSeason as any)?.episodes || meta?.totalEpisodes || 0;
+      const sTot = rawTot === 1500 ? 0 : rawTot;
+      const isOngoingUnknown =
+        String((matchingSeason as any)?.status || meta?.status || "").toUpperCase().includes("RELEASING") && !sTot;
+      const isLongAnime = sTot > 60 || isOngoingUnknown;
       const effectiveTmdbId = hints.tmdbId ?? (matchingSeason as any)?.tmdbId ?? meta?.tmdbId ?? null;
       const effectiveTmdbSeason = hints.tmdbSeason ?? (matchingSeason as any)?.tmdbSeasonNumber ?? null;
       const effectiveOffset = hints.episodeOffset ?? (matchingSeason as any)?.episodeOffset ?? 0;
@@ -1407,8 +1448,22 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       const offQ = effectiveOffset != null ? `&episodeOffset=${effectiveOffset}` : "";
       const nameQ = sName ? `&seasonName=${encodeURIComponent(sName)}` : "";
       const totQ = sTot > 0 ? `&totalEpisodes=${sTot}` : "";
-      const rangeQ = isLongAnime ? `&epStart=1&epEnd=50` : "";
-      const data = await fetchJson<{ success: boolean; data: { episodes: Episode[]; totalEpisodes?: number; isPaginated?: boolean; seasonOverview?: string | null; isUpcoming?: boolean; isUnavailable?: boolean } }>(
+      // Always pass autoPaginate=1 when not passing explicit epStart/epEnd so even cold direct
+      // opens of Naruto Shippuden (500 eps) or One Piece (1180+ eps) paginate to 1..50 automatically!
+      const rangeQ = isLongAnime ? `&epStart=1&epEnd=50` : `&autoPaginate=1`;
+      const data = await fetchJson<{
+        success: boolean;
+        data: {
+          episodes: Episode[];
+          totalEpisodes?: number;
+          isPaginated?: boolean;
+          rangeStart?: number;
+          rangeEnd?: number;
+          seasonOverview?: string | null;
+          isUpcoming?: boolean;
+          isUnavailable?: boolean;
+        };
+      }>(
         `/api/anime/${id}/episodes?seasonId=${encodeURIComponent(seasonId)}${tmdbQ}${tsQ}${offQ}${nameQ}${totQ}${rangeQ}&v=${ANIME_API_VERSION}`,
         { signal: controller.signal, skipCache: force }
       );
@@ -1429,10 +1484,17 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
 
       if (data.success && data.data?.episodes?.length) {
         const sorted = data.data.episodes.sort((a, b) => a.episodeNum - b.episodeNum);
-        const totalFromApi = data.data.totalEpisodes && data.data.totalEpisodes > sorted.length ? data.data.totalEpisodes : (sTot > sorted.length ? sTot : sorted.length);
+        const totalFromApi = Math.max(
+          Number(data.data.totalEpisodes || 0),
+          sTot > 0 ? sTot : 0,
+          sorted.length
+        );
+        const serverPaginated = Boolean(data.data.isPaginated || totalFromApi > sorted.length);
         setSeasonTotalEpisodes(totalFromApi);
-        if (isLongAnime) {
-          loadedRangesRef.current.add(`${seasonId}:1-50`);
+        if (serverPaginated) {
+          const rStart = Number(data.data.rangeStart || sorted[0]?.episodeNum || 1);
+          const rEnd = Number(data.data.rangeEnd || sorted[sorted.length - 1]?.episodeNum || sorted.length);
+          loadedRangesRef.current.add(`${seasonId}:${rStart}-${rEnd}`);
         }
         setEpisodes(prev => {
           const other = prev.filter(e => String(e.seasonId) !== String(seasonId));
@@ -1450,8 +1512,20 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         loadedSeasonIds.current.add(seasonId);
         setEpisodesLoading(false);
         setSettledEpisodesId(id);
-        if (sorted.length > 0 && !isLongAnime) {
-          safeSessionSet(EP_KEY, JSON.stringify({ episodes: sorted.map(ep => ({ ...ep, seasonId: String(seasonId) })), seasonOverview: data.data.seasonOverview || null, status: animeStatusRef.current || "", _cachedAt: Date.now() }));
+        if (sorted.length > 0 && sorted.length <= 100) {
+          safeSessionSet(
+            EP_KEY,
+            JSON.stringify({
+              episodes: sorted.map(ep => ({ ...ep, seasonId: String(seasonId) })),
+              totalEpisodes: totalFromApi,
+              isPaginated: serverPaginated,
+              rangeStart: Number(data.data.rangeStart || 1),
+              rangeEnd: Number(data.data.rangeEnd || sorted.length),
+              seasonOverview: data.data.seasonOverview || null,
+              status: animeStatusRef.current || "",
+              _cachedAt: Date.now(),
+            })
+          );
         }
         return;
       }
@@ -1599,45 +1673,88 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     }
   }, [id, initialData, seasonTotalEpisodes]);
 
-  // Trigger modular batch fetch + next-batch background prefetch when navigating pages/chunks on long anime
+  // Trigger modular batch fetch + next-batch background prefetch when navigating pages/chunks/sorting/searching on long anime
   useEffect(() => {
+    const infoTotal = (currentSeasonInfo as any)?.totalEpisodes;
     const knownSeasonTotal =
       seasonTotalEpisodes ||
-      ((currentSeasonInfo as any)?.totalEpisodes && (currentSeasonInfo as any).totalEpisodes < 1499
-        ? (currentSeasonInfo as any).totalEpisodes
-        : 0);
+      (infoTotal && infoTotal !== 1500 ? infoTotal : 0);
     if (!currentSeasonId || episodesLoading || knownSeasonTotal <= 60) return;
 
     const BATCH = 50;
-    let firstVisibleEp = 1;
+    const isBatchCovered = (start: number, end: number) => {
+      const key = `${currentSeasonId}:${start}-${end}`;
+      if (loadedRangesRef.current.has(key)) return true;
+      let count = 0;
+      for (const ep of dedupedCurrentEps) {
+        if (ep.episodeNum >= start && ep.episodeNum <= end) count++;
+      }
+      return count >= Math.min(end - start + 1, 5);
+    };
+
+    // If user typed a specific episode number in search (e.g. "500" or "1071"), load its batch immediately
+    const qNumMatch = episodeSearchQuery.trim().match(/^(?:ep?\.?\s*)?(\d+)$/i);
+    if (qNumMatch) {
+      const targetEpNum = parseInt(qNumMatch[1], 10);
+      if (targetEpNum >= 1 && targetEpNum <= knownSeasonTotal) {
+        const bStart = Math.floor((targetEpNum - 1) / BATCH) * BATCH + 1;
+        const bEnd = Math.min(bStart + BATCH - 1, knownSeasonTotal);
+        if (!isBatchCovered(bStart, bEnd)) {
+          void loadEpisodeBatch(currentSeasonId, bStart, bEnd, false);
+        }
+      }
+      return;
+    }
+
+    let rangeStartEp = 1;
+    let rangeEndEp = 1;
     if (episodeView === "grid") {
       const gridSize = knownSeasonTotal > 500 ? 50 : 25;
-      firstVisibleEp = (episodePage - 1) * gridSize + 1;
+      if (episodeSortOrder === "desc") {
+        rangeEndEp = Math.max(1, knownSeasonTotal - (episodePage - 1) * gridSize);
+        rangeStartEp = Math.max(1, rangeEndEp - gridSize + 1);
+      } else {
+        rangeStartEp = (episodePage - 1) * gridSize + 1;
+        rangeEndEp = Math.min(episodePage * gridSize, knownSeasonTotal);
+      }
     } else if (episodeView === "list") {
-      firstVisibleEp = listChunkIndex * 10 + 1;
+      const listChunkSize = knownSeasonTotal > 300 ? 25 : knownSeasonTotal > 100 ? 20 : 10;
+      if (episodeSortOrder === "desc") {
+        rangeEndEp = Math.max(1, knownSeasonTotal - listChunkIndex * listChunkSize);
+        rangeStartEp = Math.max(1, rangeEndEp - listChunkSize + 1);
+      } else {
+        rangeStartEp = listChunkIndex * listChunkSize + 1;
+        rangeEndEp = Math.min((listChunkIndex + 1) * listChunkSize, knownSeasonTotal);
+      }
     } else {
       return;
     }
 
-    const batchStart = Math.floor((firstVisibleEp - 1) / BATCH) * BATCH + 1;
-    const batchEnd = Math.min(batchStart + BATCH - 1, knownSeasonTotal);
-    const hasLoadedThisBatch = dedupedCurrentEps.some(
-      (ep) => ep.episodeNum >= batchStart && ep.episodeNum <= batchEnd
-    );
-
-    if (!hasLoadedThisBatch) {
-      void loadEpisodeBatch(currentSeasonId, batchStart, batchEnd, false);
+    const firstBatchStart = Math.floor((rangeStartEp - 1) / BATCH) * BATCH + 1;
+    const lastBatchStart = Math.floor((rangeEndEp - 1) / BATCH) * BATCH + 1;
+    for (let bStart = firstBatchStart; bStart <= lastBatchStart; bStart += BATCH) {
+      const bEnd = Math.min(bStart + BATCH - 1, knownSeasonTotal);
+      if (!isBatchCovered(bStart, bEnd)) {
+        void loadEpisodeBatch(currentSeasonId, bStart, bEnd, false);
+      }
     }
 
-    // Silently prefetch the next 50-episode batch so clicking "Next ->" is instant
-    const nextStart = batchEnd + 1;
-    if (nextStart <= knownSeasonTotal) {
-      const nextEnd = Math.min(nextStart + BATCH - 1, knownSeasonTotal);
-      const hasNextBatch = dedupedCurrentEps.some(
-        (ep) => ep.episodeNum >= nextStart && ep.episodeNum <= nextEnd
-      );
-      if (!hasNextBatch) {
-        void loadEpisodeBatch(currentSeasonId, nextStart, nextEnd, true);
+    // Silently prefetch the next 50-episode batch in the user's current sort direction
+    if (episodeSortOrder === "desc") {
+      const prevStart = firstBatchStart - BATCH;
+      if (prevStart >= 1) {
+        const prevEnd = Math.min(prevStart + BATCH - 1, knownSeasonTotal);
+        if (!isBatchCovered(prevStart, prevEnd)) {
+          void loadEpisodeBatch(currentSeasonId, prevStart, prevEnd, true);
+        }
+      }
+    } else {
+      const nextStart = lastBatchStart + BATCH;
+      if (nextStart <= knownSeasonTotal) {
+        const nextEnd = Math.min(nextStart + BATCH - 1, knownSeasonTotal);
+        if (!isBatchCovered(nextStart, nextEnd)) {
+          void loadEpisodeBatch(currentSeasonId, nextStart, nextEnd, true);
+        }
       }
     }
   }, [
@@ -1648,6 +1765,8 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     episodeView,
     episodePage,
     listChunkIndex,
+    episodeSortOrder,
+    episodeSearchQuery,
     dedupedCurrentEps,
     loadEpisodeBatch,
   ]);
@@ -1699,6 +1818,16 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         setCurrentSeasonId(nextCachedMeta.openedSeasonId || id);
 
         if (nextEps?.episodes?.length) {
+          const nextTotal =
+            nextEps.totalEpisodes && nextEps.totalEpisodes > nextEps.episodes.length
+              ? nextEps.totalEpisodes
+              : nextEps.episodes.length;
+          setSeasonTotalEpisodes(nextTotal);
+          if (nextEps.isPaginated || nextTotal > nextEps.episodes.length) {
+            loadedRangesRef.current.add(
+              `${String(nextCachedMeta.openedSeasonId || id)}:${nextEps.rangeStart || 1}-${nextEps.rangeEnd || nextEps.episodes.length}`
+            );
+          }
           loadedSeasonIds.current.add(String(nextCachedMeta.openedSeasonId || id));
           setEpisodes(nextEps.episodes);
           setSeasonOverview(nextEps.seasonOverview || null);
@@ -1767,24 +1896,16 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       const inFlightPreload = getInFlightAnimePreload(id);
 
       const hasReadyPaletteNow = Boolean(
-        getCachedCoverPalette(id) || cachedMeta?.anime?.coverColor
+        getCachedCoverPalette(id) || cachedMeta?.anime?.coverColor || getAnimePreview(id)?.coverColor
       );
       const earlyColorPromise =
         !hasReadyPaletteNow && /^\d+$/.test(String(id))
           ? fetchAniListCoverColor(id).catch(() => null)
           : Promise.resolve(null);
 
-      // If card hover/press preload is still warming meta, wait briefly so we reuse its result.
-      // When meta is already cached, proceed immediately — loadSeasonEpisodes automatically
-      // deduplicates against the in-flight episodes fetchJson promise while palette resolves in parallel.
-      if (inFlightPreload && !cachedMeta?.anime) {
-        await Promise.race([
-          inFlightPreload.catch(() => {}),
-          new Promise<void>((resolve) => setTimeout(resolve, 900)),
-        ]);
-        if (cancelled) return;
-        cachedMeta = readCachedAnimeMeta(id, initialForRoute) || cachedMeta;
-      }
+      // Note: fetchJson(animeMetaUrl(id)) automatically deduplicates against any
+      // in-flight card hover/press preload without blocking on an artificial timeout.
+      void inFlightPreload;
 
       let metaData: any = null;
       if (cachedMeta?.anime) {
@@ -2344,14 +2465,16 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   })();
   const animeDescription = seasonOverview || (currentSeasonInfo as any)?.description || (currentSeason as any)?.description || anime?.description || "";
   const isLongDescription = animeDescription.length > 200;
+  const rawSeasonInfoTotal = (currentSeasonInfo as any)?.totalEpisodes || (currentSeasonInfo as any)?.episodes || currentSeason?.totalEpisodes || (anime as any)?.totalEpisodes || 0;
+  const cleanSeasonInfoTotal = rawSeasonInfoTotal === 1500 ? 0 : rawSeasonInfoTotal;
   const episodeCount = isMovieFormat
     ? 1
-    : (dedupedCurrentEps.length ||
-        (currentSeasonInfo as any)?.totalEpisodes ||
-        (currentSeasonInfo as any)?.episodes ||
-        currentSeason?.totalEpisodes ||
-        (anime as any)?.totalEpisodes ||
-        1);
+    : Math.max(
+        seasonTotalEpisodes || 0,
+        cleanSeasonInfoTotal,
+        dedupedCurrentEps.length,
+        1
+      );
   const airedRange = formatAiredRange(anime?.startDate, anime?.endDate);
   const studioName = (Array.isArray(anime?.studios) ? anime.studios : []).filter(Boolean)[0] || null;
   const seasonLabel = formatSeasonLabel(anime?.season, anime?.seasonYear);
@@ -2952,18 +3075,28 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                       setListChunkIndex(0);
                     }}
                     sortOrder={episodeSortOrder}
-                    onToggleSortOrder={() =>
-                      setEpisodeSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))
-                    }
+                    onToggleSortOrder={() => {
+                      setEpisodeSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
+                      setEpisodePage(1);
+                      setListChunkIndex(0);
+                    }}
                     spoilerFree={siteSettings.spoilerFreeMode}
                     onToggleSpoilerFree={() =>
                       updateSiteSettings({ spoilerFreeMode: !siteSettings.spoilerFreeMode })
                     }
                     onMarkSeasonWatched={() => {
-                      const releasedNums = dedupedCurrentEps
-                        .filter((ep) => ep.isReleased !== false)
-                        .map((ep) => ep.episodeNum);
-                      markSeasonWatched(releasedNums);
+                      const totalKnown = Math.max(seasonTotalEpisodes || 0, dedupedCurrentEps.length);
+                      if (totalKnown > dedupedCurrentEps.length) {
+                        const nextUnreleased = anime?.nextAiringEpisode?.episode || null;
+                        const maxReleased = nextUnreleased && nextUnreleased > 1 ? Math.min(totalKnown, nextUnreleased - 1) : totalKnown;
+                        const allNums = Array.from({ length: maxReleased }, (_, i) => i + 1);
+                        markSeasonWatched(allNums);
+                      } else {
+                        const releasedNums = dedupedCurrentEps
+                          .filter((ep) => ep.isReleased !== false)
+                          .map((ep) => ep.episodeNum);
+                        markSeasonWatched(releasedNums);
+                      }
                     }}
                     onResetWatched={() => {
                       resetWatched();
@@ -3044,43 +3177,51 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                   }
 
                   const qTrim = episodeSearchQuery.trim().toLowerCase();
-                  const isFilteringOrSorting = Boolean(qTrim) || episodeSortOrder === "desc";
-                  const filteredByQuery = qTrim
+                  const isSearching = Boolean(qTrim);
+                  const isDescending = episodeSortOrder === "desc";
+                  const filteredByQuery = isSearching
                     ? episodeItems.filter(
                         (it) =>
-                          String(it.number) === qTrim.replace(/^e/i, "") ||
+                          String(it.number) === qTrim.replace(/^ep?\.?\s*/i, "") ||
                           (it.title || "").toLowerCase().includes(qTrim) ||
                           (it.description || "").toLowerCase().includes(qTrim)
                       )
                     : episodeItems;
-                  const activeEpisodeItems =
-                    episodeSortOrder === "desc"
-                      ? [...filteredByQuery].sort((a, b) => b.number - a.number)
-                      : filteredByQuery;
+                  const activeEpisodeItems = isDescending
+                    ? [...filteredByQuery].sort((a, b) => b.number - a.number)
+                    : filteredByQuery;
 
-                  const effectiveTotalEps = isFilteringOrSorting
+                  const infoTotalEps = (currentSeasonInfo as any)?.totalEpisodes;
+                  const effectiveTotalEps = isSearching
                     ? activeEpisodeItems.length
                     : Math.max(
                         seasonTotalEpisodes || 0,
-                        (currentSeasonInfo as any)?.totalEpisodes && (currentSeasonInfo as any).totalEpisodes < 1499
-                          ? (currentSeasonInfo as any).totalEpisodes
-                          : 0,
+                        infoTotalEps && infoTotalEps !== 1500 ? infoTotalEps : 0,
                         episodeItems.length
                       );
 
                   if (episodeView === "numbers") {
                     let numberItems = activeEpisodeItems;
-                    if (!isFilteringOrSorting && effectiveTotalEps > activeEpisodeItems.length) {
+                    if (isSearching && numberItems.length === 0 && rangeLoading) {
+                      return (
+                        <div className="flex items-center justify-center py-10 text-xs font-bold text-white/50">
+                          Loading episode...
+                        </div>
+                      );
+                    }
+                    if (!isSearching && effectiveTotalEps > activeEpisodeItems.length) {
                       const byNum = new Map(activeEpisodeItems.map((it) => [it.number, it]));
-                      numberItems = Array.from({ length: effectiveTotalEps }, (_, idx) => {
+                      const nextUnreleasedNum = anime?.nextAiringEpisode?.episode || null;
+                      const built = Array.from({ length: effectiveTotalEps }, (_, idx) => {
                         const n = idx + 1;
                         const existing = byNum.get(n);
                         if (existing) return existing;
+                        const isReleased = nextUnreleasedNum ? n < nextUnreleasedNum : true;
                         return {
                           key: `${currentSeasonId}-${n}-lazy`,
                           number: n,
                           title: `Episode ${n}`,
-                          isReleased: true,
+                          isReleased,
                           isWatched: isEpisodeMarkedWatched(n),
                           isPlaying: hasActiveProgress && Number(playingSeason) === Number(currentSeasonNumber) && playingEpisode === n,
                           onClick: () => handleWatchEpisode({
@@ -3088,10 +3229,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                             episodeNum: n,
                             title: `Episode ${n}`,
                             seasonId: String(currentSeasonId),
-                            isReleased: true,
+                            isReleased,
                           }),
                         };
                       });
+                      numberItems = isDescending ? built.reverse() : built;
                     }
                     return <div key={`numbers-${currentSeasonId}`}><EpisodeNumbersView items={numberItems} /></div>;
                   }
@@ -3100,14 +3242,23 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                     const gridSize = effectiveTotalEps > 500 ? 50 : 25;
                     const totalPages = Math.ceil(effectiveTotalEps / gridSize);
                     const activePage = Math.min(Math.max(1, episodePage), Math.max(1, totalPages));
-                    const startEp = (activePage - 1) * gridSize + 1;
-                    const endEp = Math.min(activePage * gridSize, effectiveTotalEps);
-                    const sliced = !isFilteringOrSorting && effectiveTotalEps > activeEpisodeItems.length
-                      ? activeEpisodeItems.filter((it) => it.number >= startEp && it.number <= endEp)
-                      : activeEpisodeItems.slice((activePage - 1) * gridSize, activePage * gridSize);
+                    let sliced: EpisodeItem[];
+                    if (!isSearching && effectiveTotalEps > activeEpisodeItems.length) {
+                      if (isDescending) {
+                        const highEp = Math.max(1, effectiveTotalEps - (activePage - 1) * gridSize);
+                        const lowEp = Math.max(1, highEp - gridSize + 1);
+                        sliced = activeEpisodeItems.filter((it) => it.number >= lowEp && it.number <= highEp);
+                      } else {
+                        const startEp = (activePage - 1) * gridSize + 1;
+                        const endEp = Math.min(activePage * gridSize, effectiveTotalEps);
+                        sliced = activeEpisodeItems.filter((it) => it.number >= startEp && it.number <= endEp);
+                      }
+                    } else {
+                      sliced = activeEpisodeItems.slice((activePage - 1) * gridSize, activePage * gridSize);
+                    }
                     const onPageChange = (p: number) => { setEpisodePage(p); document.getElementById("anime-episodes-section")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
                     return (
-                      <div key={`grid-${currentSeasonId}-${activePage}`}>
+                      <div key={`grid-${currentSeasonId}-${activePage}-${episodeSortOrder}`}>
                         {totalPages > 1 && <div className="mb-6"><EpisodePagination currentPage={activePage} totalPages={totalPages} totalItems={effectiveTotalEps} itemsPerPage={gridSize} onPageChange={onPageChange} /></div>}
                         {sliced.length === 0 && rangeLoading ? (
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
@@ -3126,22 +3277,31 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                     );
                   }
 
-                  const CHUNK = 10;
+                  const CHUNK = effectiveTotalEps > 300 ? 25 : effectiveTotalEps > 100 ? 20 : 10;
                   const totalChunks = Math.ceil(effectiveTotalEps / CHUNK);
                   const activeChunk = Math.min(Math.max(0, listChunkIndex), Math.max(0, totalChunks - 1));
-                  const chunkStartEp = activeChunk * CHUNK + 1;
-                  const chunkEndEp = Math.min((activeChunk + 1) * CHUNK, effectiveTotalEps);
-                  const slicedChunk = !isFilteringOrSorting && effectiveTotalEps > activeEpisodeItems.length
-                    ? activeEpisodeItems.filter((it) => it.number >= chunkStartEp && it.number <= chunkEndEp)
-                    : activeEpisodeItems.slice(activeChunk * CHUNK, activeChunk * CHUNK + CHUNK);
+                  let slicedChunk: EpisodeItem[];
+                  if (!isSearching && effectiveTotalEps > activeEpisodeItems.length) {
+                    if (isDescending) {
+                      const highEp = Math.max(1, effectiveTotalEps - activeChunk * CHUNK);
+                      const lowEp = Math.max(1, highEp - CHUNK + 1);
+                      slicedChunk = activeEpisodeItems.filter((it) => it.number >= lowEp && it.number <= highEp);
+                    } else {
+                      const chunkStartEp = activeChunk * CHUNK + 1;
+                      const chunkEndEp = Math.min((activeChunk + 1) * CHUNK, effectiveTotalEps);
+                      slicedChunk = activeEpisodeItems.filter((it) => it.number >= chunkStartEp && it.number <= chunkEndEp);
+                    }
+                  } else {
+                    slicedChunk = activeEpisodeItems.slice(activeChunk * CHUNK, activeChunk * CHUNK + CHUNK);
+                  }
                   const onChunkChange = (c: number) => { setListChunkIndex(c); document.getElementById("anime-episodes-section")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
 
                   return (
-                    <div key={`list-${currentSeasonId}-${activeChunk}`}>
+                    <div key={`list-${currentSeasonId}-${activeChunk}-${episodeSortOrder}`}>
                       {effectiveTotalEps > CHUNK && <div className="flex justify-end mt-2 mb-6"><EpisodeChunkBar totalEpisodes={effectiveTotalEps} chunkSize={CHUNK} activeChunkIndex={activeChunk} onChunkChange={onChunkChange} activeEpisodeNumber={hasActiveProgress && Number(playingSeason) === Number(currentSeasonNumber) ? playingEpisode : selectedEp?.episodeNum} /></div>}
                       {slicedChunk.length === 0 && rangeLoading ? (
                         <div className="space-y-3">
-                          {Array.from({ length: CHUNK }).map((_, idx) => (
+                          {Array.from({ length: Math.min(CHUNK, 10) }).map((_, idx) => (
                             <div key={idx} className="h-24 w-full rounded-xl bg-white/[0.04] animate-pulse" />
                           ))}
                         </div>

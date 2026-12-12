@@ -351,7 +351,7 @@ export default function MovieClient({ initialData, initialHidden = false }: Movi
     ? `https://image.tmdb.org/t/p/w1280${movie.backdrop_path}`
     : null;
   const posterUrl = movie.poster_path
-    ? `https://image.tmdb.org/t/p/w342${movie.poster_path}`
+    ? `https://image.tmdb.org/t/p/w500${movie.poster_path}`
     : null;
 
   const score = movie.vote_average ?? 0;

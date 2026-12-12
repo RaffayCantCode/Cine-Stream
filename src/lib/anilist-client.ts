@@ -21,8 +21,8 @@ const BROWSE_QUERY = `query ($page: Int, $genre: String, $q: String, $startDateG
   Page(page: $page, perPage: 50) {
     pageInfo { hasNextPage }
     media(type: ANIME, isAdult: false, sort: $sort, genre: $genre, search: $q, startDate_greater: $startDateGreater, startDate_lesser: $startDateLesser, format: $format, status: $status, season: $season) {
-      id idMal isAdult title { romaji english native } coverImage { large extraLarge } bannerImage
-      episodes genres averageScore description status type format season seasonYear duration
+      id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+      episodes nextAiringEpisode { episode } genres averageScore description status type format season seasonYear duration
     }
   }
 }`;
@@ -31,8 +31,8 @@ const BROWSE_QUERY = `query ($page: Int, $genre: String, $q: String, $startDateG
 const LIST_QUERY = `query ($page: Int, $genre: String, $q: String) {
   Page(page: $page, perPage: 50) {
     media(type: ANIME, isAdult: false, sort: [POPULARITY_DESC], genre: $genre, search: $q) {
-      id idMal isAdult title { romaji english native } coverImage { large extraLarge } bannerImage
-      episodes genres averageScore description status type format season seasonYear
+      id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+      episodes nextAiringEpisode { episode } genres averageScore description status type format season seasonYear
     }
   }
 }`;
@@ -40,8 +40,8 @@ const LIST_QUERY = `query ($page: Int, $genre: String, $q: String) {
 const SEARCH_QUERY = `query ($page: Int, $genre: String, $q: String) {
   Page(page: $page, perPage: 50) {
     media(type: ANIME, isAdult: false, genre: $genre, search: $q) {
-      id idMal isAdult title { romaji english native } coverImage { large extraLarge } bannerImage
-      episodes genres averageScore description status type format season seasonYear
+      id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+      episodes nextAiringEpisode { episode } genres averageScore description status type format season seasonYear
     }
   }
 }`;
@@ -49,8 +49,8 @@ const SEARCH_QUERY = `query ($page: Int, $genre: String, $q: String) {
 const TRENDING_QUERY = `query ($page: Int, $genre: String) {
   Page(page: $page, perPage: 50) {
     media(type: ANIME, isAdult: false, sort: [TRENDING_DESC, POPULARITY_DESC], genre: $genre) {
-      id idMal isAdult title { romaji english native } coverImage { large extraLarge } bannerImage
-      episodes genres averageScore description status type format season seasonYear duration
+      id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+      episodes nextAiringEpisode { episode } genres averageScore description status type format season seasonYear duration
     }
   }
 }`;
@@ -58,14 +58,19 @@ const TRENDING_QUERY = `query ($page: Int, $genre: String) {
 const AIRING_QUERY = `query ($page: Int, $genre: String, $season: MediaSeason, $year: Int) {
   Page(page: $page, perPage: 50) {
     media(type: ANIME, isAdult: false, sort: [POPULARITY_DESC], genre: $genre, season: $season, seasonYear: $year) {
-      id idMal isAdult title { romaji english native } coverImage { large extraLarge } bannerImage
-      episodes genres averageScore description status type format season seasonYear duration
+      id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+      episodes nextAiringEpisode { episode } genres averageScore description status type format season seasonYear duration
     }
   }
 }`;
 
 function transformAniList(media: any): AnimeItem | null {
   if (media.isAdult) return null;
+  const releasedSubCount =
+    media.episodes ||
+    (media.nextAiringEpisode?.episode && media.nextAiringEpisode.episode > 1
+      ? media.nextAiringEpisode.episode - 1
+      : null);
   return {
     id: String(media.id),
     idMal: media.idMal ? String(media.idMal) : null,
@@ -73,8 +78,9 @@ function transformAniList(media: any): AnimeItem | null {
     jname: media.title.native || null,
     poster: media.coverImage?.extraLarge || media.coverImage?.large || "",
     bannerImage: media.bannerImage || null,
+    coverColor: media.coverImage?.color || null,
     type: media.type || "TV",
-    episodes: { sub: media.episodes || null, dub: null },
+    episodes: { sub: releasedSubCount, dub: null },
     rating: media.averageScore ? String(media.averageScore / 10) : null,
     description: cleanAnimeDescription(media.description),
     genres: media.genres || [],
@@ -147,7 +153,7 @@ async function clientAnilistQuery(query: string, variables: Record<string, any>,
 const clientAnimeCache = new Map<string, { data: { items: AnimeItem[]; hasMore: boolean }; expires: number }>();
 const inFlightAnimeRequests = new Map<string, Promise<{ items: AnimeItem[]; hasMore: boolean }>>();
 const CLIENT_ANIME_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
-const CLIENT_CACHE_VERSION = "v33-anime-filters-fix";
+const CLIENT_CACHE_VERSION = "v34-cover-color-and-ongoing-eps";
 
 export function invalidateClientAnimeCache(): void {
   clientAnimeCache.clear();

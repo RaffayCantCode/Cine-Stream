@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { Download } from "lucide-react";
-import { InstallAppModal } from "./InstallAppModal";
 import { cn } from "@/lib/utils";
+
+const InstallAppModal = dynamic(
+  () => import("./InstallAppModal").then((m) => m.InstallAppModal),
+  { ssr: false }
+);
 
 interface InstallAppButtonProps {
   compact?: boolean;
@@ -157,12 +162,14 @@ export function InstallAppButton({ compact = false, className }: InstallAppButto
         </div>
       )}
 
-      <InstallAppModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onInstallDesktop={handleInstallClick}
-        canPromptDesktop={Boolean(deferredPrompt)}
-      />
+      {modalOpen && (
+        <InstallAppModal
+          isOpen={modalOpen}
+          onClose={() => setModalOpen(false)}
+          onInstallDesktop={handleInstallClick}
+          canPromptDesktop={Boolean(deferredPrompt)}
+        />
+      )}
     </>
   );
 }

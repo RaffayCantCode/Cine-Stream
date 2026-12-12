@@ -66,7 +66,7 @@ export function MediaDetailLoadingShell({
   const backdrop =
     tmdbImage(preview?.backdropPath, "w1280") ||
     tmdbImage(preview?.posterPath, "w780");
-  const poster = tmdbImage(preview?.posterPath, "w342");
+  const poster = tmdbImage(preview?.posterPath, "w500");
   const year = preview?.releaseDate ? preview.releaseDate.slice(0, 4) : null;
 
   return (

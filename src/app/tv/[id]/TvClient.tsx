@@ -274,9 +274,13 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
     }
   };
 
+  const prevTvIdRef = useRef<number>(id);
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-    seasonCacheRef.current.clear();
+    if (prevTvIdRef.current !== id) {
+      prevTvIdRef.current = id;
+      seasonCacheRef.current.clear();
+    }
     setIsPlaying(false);
     autoPlayHandledRef.current = false;
   }, [id]);
@@ -748,7 +752,7 @@ export default function TvClient({ initialData, initialHidden = false }: TvClien
     ? `https://image.tmdb.org/t/p/w1280${show.backdrop_path}`
     : null;
   const posterUrl = show.poster_path
-    ? `https://image.tmdb.org/t/p/w342${show.poster_path}`
+    ? `https://image.tmdb.org/t/p/w500${show.poster_path}`
     : null;
 
   const seasons = show.seasons?.filter((s) => s.season_number > 0) ?? [];

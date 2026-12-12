@@ -88,7 +88,7 @@ export const MediaRow = memo(function MediaRow({ title, items, isLoading, seeAll
 
   return (
     <div
-      className="py-3 md:py-4 space-y-3 animate-fade-in-up"
+      className="py-3 md:py-4 space-y-3 animate-fade-in-up [content-visibility:auto] [contain-intrinsic-size:auto_380px]"
       style={{ animationDuration: "0.45s" }}
     >
       <div className="flex items-center justify-between px-3 md:px-6 lg:px-8 xl:px-10 2xl:px-12 3xl:px-16">

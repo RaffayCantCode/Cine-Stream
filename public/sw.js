@@ -1,10 +1,25 @@
 // CineStream Service Worker
 // Strategy: Fast Network-first with timeout for HTML, Cache-first for static + images
 // CACHE_VERSION is updated to bust previous worker cache.
-const CACHE_VERSION = 'v36-watch-passthrough';
+const CACHE_VERSION = 'v37-bounded-image-cache';
 const CACHE_NAME = `cinestream-${CACHE_VERSION}`;
 const IMAGE_CACHE = `cinestream-images-${CACHE_VERSION}`;
 const STATIC_CACHE = `cinestream-static-${CACHE_VERSION}`;
+const MAX_IMAGE_CACHE_ENTRIES = 250;
+
+let imageWritesSinceTrim = 0;
+async function trimImageCache(cache) {
+  imageWritesSinceTrim++;
+  if (imageWritesSinceTrim < 25) return;
+  imageWritesSinceTrim = 0;
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_IMAGE_CACHE_ENTRIES) {
+      const excess = keys.length - MAX_IMAGE_CACHE_ENTRIES;
+      await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    }
+  } catch {}
+}
 
 const STATIC_ASSETS = [
   '/manifest.json',
@@ -64,6 +79,8 @@ self.addEventListener('fetch', (event) => {
     const isImageDomain =
       url.hostname === 'image.tmdb.org' ||
       url.hostname === 's4.anilist.co' ||
+      url.hostname === 'media.kitsu.app' ||
+      url.hostname === 'artworks.thetvdb.com' ||
       url.hostname.includes('myanimelist.net');
 
     if (!isImageDomain) {
@@ -75,7 +92,9 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response && response.ok) cache.put(request, response.clone());
+        if (response && response.ok) {
+          cache.put(request, response.clone()).then(() => trimImageCache(cache)).catch(() => {});
+        }
         return response;
       })
     );
@@ -106,28 +125,6 @@ self.addEventListener('fetch', (event) => {
           if (matched) return matched;
           return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
         })
-    );
-    return;
-  }
-
-  // Cache-first for media images (TMDB, AniList, MAL, HiAnime, AniPub, Tatakai)
-  const isImageDomain =
-    url.hostname === 'image.tmdb.org' ||
-    url.hostname === 's4.anilist.co' ||
-    url.hostname.includes('myanimelist.net') ||
-    url.hostname.includes('hianime') ||
-    url.hostname.includes('anipub') ||
-    url.hostname.includes('tatakai');
-
-  if (isImageDomain) {
-    event.respondWith(
-      caches.open(IMAGE_CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
-        if (cached) return cached;
-        const response = await fetch(request);
-        if (response.ok) cache.put(request, response.clone());
-        return response;
-      })
     );
     return;
   }

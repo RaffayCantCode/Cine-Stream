@@ -23,7 +23,6 @@ export const viewport: Viewport = {
   themeColor: "#020817",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
 
@@ -89,6 +88,8 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://s4.anilist.co" />
         <link rel="preconnect" href="https://graphql.anilist.co" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://graphql.anilist.co" />
+        <link rel="preconnect" href="https://api.ani.zip" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://api.ani.zip" />
 
         {/* Pre-warm DNS for primary streaming embed hosts */}
         <link rel="dns-prefetch" href="https://embedmaster.link" />

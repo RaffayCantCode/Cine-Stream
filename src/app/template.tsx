@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 
 /**
  * Theme-aware page transition wrapper.
@@ -13,7 +13,6 @@ import { usePathname, useSearchParams } from "next/navigation";
  */
 export default function Template({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -24,7 +23,7 @@ export default function Template({ children }: { children: React.ReactNode }) {
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
     }
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   return (
     <div

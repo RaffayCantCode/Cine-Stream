@@ -42,8 +42,16 @@ function transformClientAniListMedia(media: any): AnimeItem {
     name: media.title?.english || media.title?.romaji || media.title?.native || "Unknown",
     jname: media.title?.native || null,
     poster: media.coverImage?.extraLarge || media.coverImage?.large || "",
+    coverColor: media.coverImage?.color || null,
     type: media.type || "TV",
-    episodes: { sub: media.episodes || null, dub: null },
+    episodes: {
+      sub:
+        media.episodes ||
+        (media.nextAiringEpisode?.episode && media.nextAiringEpisode.episode > 1
+          ? media.nextAiringEpisode.episode - 1
+          : null),
+      dub: null,
+    },
     rating: media.averageScore ? String((media.averageScore / 10).toFixed(1)) : null,
     description: media.description?.replace(/<[^>]*>/g, "") || "",
     genres: media.genres || [],
@@ -59,7 +67,7 @@ async function directClientAniListSearch(queryTerm: string): Promise<AnimeItem[]
     const query = `query ($q: String) {
       Page(page: 1, perPage: 40) {
         media(type: ANIME, isAdult: false, search: $q) {
-          id idMal isAdult title { romaji english native } coverImage { large extraLarge }
+          id idMal isAdult title { romaji english native } coverImage { large extraLarge color }
           episodes genres averageScore description status type format season seasonYear nextAiringEpisode { episode }
         }
       }

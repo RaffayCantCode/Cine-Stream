@@ -13,6 +13,7 @@ export interface AnimeItem {
   jname?: string | null;
   poster: string;
   bannerImage?: string | null;
+  coverColor?: string | null;
   type?: string | null;
   episodes?: { sub: number | null; dub: number | null };
   rating?: string | null;

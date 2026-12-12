@@ -350,26 +350,38 @@ export async function warmEmbedOrigin(
  * Call from detail pages (/anime/[id], /movie/[id], /tv/[id]) so the user's
  * top embed domains are already DNS + TLS + HTTP/2 warmed before clicking Play.
  */
-export function prewarmEmbedOrigins(origins: readonly string[]): void {
+export function prewarmEmbedOrigins(
+  origins: readonly string[],
+  options?: { delayMs?: number }
+): void {
   if (typeof window === "undefined") return;
   preconnectEmbedOrigins(origins);
 
-  const run = () => {
+  const startWarm = () => {
     // Warm top origins first; stagger slightly so we don't congest initial page assets
     origins.forEach((origin, idx) => {
       if (isOriginWarmed(origin)) return;
       setTimeout(() => {
         void warmSingleOrigin(getEmbedOrigin(origin), false);
-      }, idx * 140);
+      }, idx * 180);
     });
   };
 
-  if ("requestIdleCallback" in window) {
-    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
-      run,
-      { timeout: 1200 }
-    );
+  const scheduleIdle = () => {
+    if ("requestIdleCallback" in window) {
+      (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
+        startWarm,
+        { timeout: 1500 }
+      );
+    } else {
+      setTimeout(startWarm, 350);
+    }
+  };
+
+  const delayMs = options?.delayMs ?? 0;
+  if (delayMs > 0) {
+    setTimeout(scheduleIdle, delayMs);
   } else {
-    setTimeout(run, 300);
+    scheduleIdle();
   }
 }

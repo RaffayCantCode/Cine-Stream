@@ -65,10 +65,11 @@ export function Providers({ children }: ProvidersProps) {
   const isWatchPage = pathname?.startsWith("/watch/") || pathname === "/watch";
 
   // Pre-warm primary streaming embed origins in Chromium's cross-site iframe
-  // partition as soon as the user opens the site fresh (idle background task).
+  // partition after the initial paint & LCP settle so warmup iframes never
+  // compete with hero banners or posters on initial load.
   useEffect(() => {
     if (isWatchPage) return;
-    prewarmEmbedOrigins(PRIMARY_EMBED_ORIGINS);
+    prewarmEmbedOrigins(PRIMARY_EMBED_ORIGINS, { delayMs: 3000 });
   }, [isWatchPage]);
 
   useEffect(() => {

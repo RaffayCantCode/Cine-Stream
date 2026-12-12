@@ -966,7 +966,7 @@ export interface EpisodeChunkBarProps {
   className?: string;
 }
 
-export function EpisodeChunkBar({
+export const EpisodeChunkBar = memo(function EpisodeChunkBar({
   totalEpisodes,
   chunkSize = 10,
   activeChunkIndex,
@@ -976,6 +976,98 @@ export function EpisodeChunkBar({
 }: EpisodeChunkBarProps) {
   const totalChunks = Math.ceil(totalEpisodes / chunkSize);
   if (totalChunks <= 1) return null;
+
+  // Compact windowed navigation + jump selector for long-running series (e.g. 500–1200+ episodes)
+  // so we never render 100+ wrapping buttons twice in the DOM.
+  if (totalChunks > 12) {
+    const visibleIndices = new Set<number>([0, totalChunks - 1]);
+    for (let i = Math.max(0, activeChunkIndex - 1); i <= Math.min(totalChunks - 1, activeChunkIndex + 1); i++) {
+      visibleIndices.add(i);
+    }
+    const sortedIndices = Array.from(visibleIndices).sort((a, b) => a - b);
+    const items: (number | "...")[] = [];
+    for (let i = 0; i < sortedIndices.length; i++) {
+      if (i > 0 && sortedIndices[i] - sortedIndices[i - 1] > 1) {
+        items.push("...");
+      }
+      items.push(sortedIndices[i]);
+    }
+
+    return (
+      <div className={cn("flex items-center justify-end gap-2 flex-wrap select-none", className)}>
+        <span className="text-xs font-black uppercase tracking-wider text-white/50 shrink-0">
+          Episodes:
+        </span>
+        <button
+          type="button"
+          onClick={() => onChunkChange(Math.max(0, activeChunkIndex - 1))}
+          disabled={activeChunkIndex <= 0}
+          className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-bold text-white/75 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+        >
+          ← Prev
+        </button>
+
+        {items.map((item, i) => {
+          if (item === "...") {
+            return (
+              <span key={`chunk-gap-${i}`} className="px-1 text-xs font-bold text-white/30">
+                ...
+              </span>
+            );
+          }
+          const start = item * chunkSize + 1;
+          const end = Math.min((item + 1) * chunkSize, totalEpisodes);
+          const isActive = item === activeChunkIndex;
+          const containsPlaying =
+            activeEpisodeNumber != null && activeEpisodeNumber >= start && activeEpisodeNumber <= end;
+          return (
+            <button
+              key={item}
+              type="button"
+              onClick={() => onChunkChange(item)}
+              className={cn(
+                "h-9 px-3 rounded-xl text-xs font-black transition-all duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0",
+                isActive
+                  ? "bg-primary text-primary-foreground shadow-lg shadow-primary/30 ring-2 ring-primary/40"
+                  : "bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-white/75 hover:text-white"
+              )}
+            >
+              {containsPlaying && !isActive && (
+                <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+              )}
+              <span>{start}–{end}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => onChunkChange(Math.min(totalChunks - 1, activeChunkIndex + 1))}
+          disabled={activeChunkIndex >= totalChunks - 1}
+          className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-bold text-white/75 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+        >
+          Next →
+        </button>
+
+        <select
+          aria-label="Jump to episode range"
+          value={activeChunkIndex}
+          onChange={(e) => onChunkChange(Number(e.target.value))}
+          className="h-9 px-2.5 rounded-xl bg-[#111521] border border-white/[0.14] text-xs font-bold text-white/90 focus:outline-none focus:border-primary cursor-pointer"
+        >
+          {Array.from({ length: totalChunks }, (_, idx) => {
+            const start = idx * chunkSize + 1;
+            const end = Math.min((idx + 1) * chunkSize, totalEpisodes);
+            return (
+              <option key={idx} value={idx} className="bg-[#0b0e17] text-white">
+                Ep {start}–{end}
+              </option>
+            );
+          })}
+        </select>
+      </div>
+    );
+  }
 
   return (
     <div className={cn("flex items-center justify-end gap-2.5 overflow-x-auto pb-1 scrollbar-none select-none flex-wrap", className)}>
@@ -1010,6 +1102,6 @@ export function EpisodeChunkBar({
       })}
     </div>
   );
-}
+});
 
 

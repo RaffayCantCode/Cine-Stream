@@ -8,7 +8,7 @@ import { resolveAnimeCoverPalette } from "@/lib/cover-palette";
  * changes. It is part of every anime fetch URL, so old browser/CDN entries are
  * never mixed with new data.
  */
-export const ANIME_API_VERSION = "v66-season-match-fix";
+export const ANIME_API_VERSION = "v67-fast-long-anime";
 
 export function animeMetaUrl(id: string): string {
   return `/api/anime/${encodeURIComponent(id)}/meta?v=${ANIME_API_VERSION}`;
@@ -82,7 +82,7 @@ export function cacheAnimePreview(id: string | number, rawItem: any): void {
     format: rawItem.format || rawItem.type || "TV",
     type: rawItem.type || rawItem.format || "TV",
     episodes: { sub: subCount, dub: rawItem.episodes?.dub ?? null },
-    totalEpisodes: subCount || 12,
+    totalEpisodes: subCount || null,
     coverColor: rawItem.coverColor || null,
     _isPreviewSeed: true,
   };
@@ -147,8 +147,10 @@ function buildEpisodesPreloadUrl(cleanId: string, metaData: any): { seasonId: st
   const tsQ = effectiveTmdbSeason != null ? `&tmdbSeason=${effectiveTmdbSeason}` : "";
   const offQ = effectiveOffset != null ? `&episodeOffset=${effectiveOffset}` : "";
   const nameQ = sName ? `&seasonName=${encodeURIComponent(sName)}` : "";
-  const totQ = sTot > 0 ? `&totalEpisodes=${sTot}` : "";
-  const rangeQ = sTot > 60 ? `&epStart=1&epEnd=50` : "";
+  const totQ = sTot > 0 && sTot !== 1500 ? `&totalEpisodes=${sTot}` : "";
+  const isOngoingUnknown =
+    String(activeSeason?.status || a.status || "").toUpperCase().includes("RELEASING") && (!sTot || sTot === 1500);
+  const rangeQ = (sTot > 60 || isOngoingUnknown) ? `&epStart=1&epEnd=50` : `&autoPaginate=1`;
 
   return {
     seasonId,
@@ -202,11 +204,17 @@ export function preloadAnimePageData(id: string | number, seedItem?: any): void 
     return fetchJson<any>(url).then((epRes) => {
       const eps = epRes?.data?.episodes;
       if (epRes?.success && Array.isArray(eps) && eps.length > 0) {
+        const totalEpisodes = Number(epRes.data?.totalEpisodes || eps.length);
+        const isPaginated = Boolean(epRes.data?.isPaginated || totalEpisodes > eps.length);
         try {
           sessionStorage.setItem(
             epKey,
             JSON.stringify({
               episodes: eps.map((ep: any) => ({ ...ep, seasonId })),
+              totalEpisodes,
+              isPaginated,
+              rangeStart: Number(epRes.data?.rangeStart || 1),
+              rangeEnd: Number(epRes.data?.rangeEnd || eps.length),
               seasonOverview: epRes.data?.seasonOverview || null,
               status: a.status || "",
               _cachedAt: Date.now(),
@@ -217,10 +225,48 @@ export function preloadAnimePageData(id: string | number, seedItem?: any): void 
     });
   };
 
+  // When meta isn't cached yet, start a speculative auto-paginated episodes warm
+  // in parallel with /meta so hover-to-open pays only ONE network RTT instead of two.
+  const canSpeculateEpisodes = !cachedMeta && /^\d+$/.test(cleanId);
+  const speculativeEpKey = animeEpisodesCacheKey(cleanId, cleanId);
+  let hasSpeculativeCache = false;
+  try {
+    hasSpeculativeCache = Boolean(sessionStorage.getItem(speculativeEpKey));
+  } catch {}
+  const speculativeEpPromise =
+    canSpeculateEpisodes && !hasSpeculativeCache
+      ? fetchJson<any>(
+          `/api/anime/${encodeURIComponent(cleanId)}/episodes?seasonId=${encodeURIComponent(cleanId)}&autoPaginate=1&v=${ANIME_API_VERSION}`
+        )
+          .then((epRes) => {
+            const eps = epRes?.data?.episodes;
+            if (epRes?.success && Array.isArray(eps) && eps.length > 0) {
+              const totalEpisodes = Number(epRes.data?.totalEpisodes || eps.length);
+              const isPaginated = Boolean(epRes.data?.isPaginated || totalEpisodes > eps.length);
+              try {
+                sessionStorage.setItem(
+                  speculativeEpKey,
+                  JSON.stringify({
+                    episodes: eps.map((ep: any) => ({ ...ep, seasonId: cleanId })),
+                    totalEpisodes,
+                    isPaginated,
+                    rangeStart: Number(epRes.data?.rangeStart || 1),
+                    rangeEnd: Number(epRes.data?.rangeEnd || eps.length),
+                    seasonOverview: epRes.data?.seasonOverview || null,
+                    status: seedItem?.status || "",
+                    _cachedAt: Date.now(),
+                  })
+                );
+              } catch {}
+            }
+          })
+          .catch(() => {})
+      : null;
+
   const dataPromise = (
     cachedMeta
       ? preloadEpisodesForMeta(cachedMeta)
-      : fetchJson<any>(animeMetaUrl(cleanId)).then((metaData) => {
+      : fetchJson<any>(animeMetaUrl(cleanId)).then(async (metaData) => {
           if (!metaData?.success || !metaData?.data?.anime) return;
           try {
             sessionStorage.setItem(metaKey, JSON.stringify({ ...metaData, _cachedAt: Date.now() }));
@@ -232,6 +278,11 @@ export function preloadAnimePageData(id: string | number, seedItem?: any): void 
             posterUrl: a.poster,
             seed: `${cleanId}|${a.name || ""}`,
           }).catch(() => null);
+          const { seasonId } = buildEpisodesPreloadUrl(cleanId, metaData);
+          if (speculativeEpPromise && seasonId === cleanId) {
+            await speculativeEpPromise;
+            return;
+          }
           return preloadEpisodesForMeta(metaData);
         })
   ).catch(() => {});

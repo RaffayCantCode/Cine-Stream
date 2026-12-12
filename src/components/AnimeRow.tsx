@@ -71,7 +71,7 @@ export const AnimeRow = memo(function AnimeRow({ title, items, isLoading, seeAll
 
   return (
     <div
-      className="py-4 md:py-6 space-y-4 animate-fade-in-up"
+      className="py-4 md:py-6 space-y-4 animate-fade-in-up [content-visibility:auto] [contain-intrinsic-size:auto_380px]"
       style={{ animationDuration: "0.45s" }}
     >
       <div className="flex items-center justify-between px-3 md:px-6 lg:px-8 xl:px-10 2xl:px-12 3xl:px-16">
