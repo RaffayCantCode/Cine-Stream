@@ -3,20 +3,24 @@ export const runtime = 'edge';
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
-  const tmdbId = request.nextUrl.searchParams.get("tmdbId");
-  const type = request.nextUrl.searchParams.get("type") || "tv";
-  const title = request.nextUrl.searchParams.get("title") || "";
+  const tmdbId = request.nextUrl.searchParams.get("tmdbId")?.trim();
+  const rawType = request.nextUrl.searchParams.get("type");
+  const type = rawType === "movie" ? "movie" : "tv";
+  const title = request.nextUrl.searchParams.get("title")?.trim().slice(0, 200) || "";
   const autoplay = request.nextUrl.searchParams.get("autoplay");
 
-  if (!tmdbId) return NextResponse.redirect(new URL("/", request.url));
+  // Validate tmdbId is strictly numeric to prevent open redirects and query injection
+  if (!tmdbId || !/^\d+$/.test(tmdbId)) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
 
   try {
     // Try to get AniList ID from AniZip
-    const aniZipRes = await fetch(`https://api.ani.zip/mappings?themoviedb_id=${tmdbId}`);
+    const aniZipRes = await fetch(`https://api.ani.zip/mappings?themoviedb_id=${encodeURIComponent(tmdbId)}`);
     if (aniZipRes.ok) {
       const data = await aniZipRes.json();
       const anilistId = data?.mappings?.anilist_id;
-      if (anilistId) {
+      if (anilistId && /^\d+$/.test(String(anilistId))) {
         return NextResponse.redirect(new URL(`/anime/${anilistId}${autoplay ? '?autoplay=1' : ''}`, request.url));
       }
     }
@@ -34,7 +38,7 @@ export async function GET(request: NextRequest) {
       if (searchRes.ok) {
         const data = await searchRes.json();
         const firstId = data?.data?.Media?.id;
-        if (firstId) {
+        if (firstId && /^\d+$/.test(String(firstId))) {
           return NextResponse.redirect(new URL(`/anime/${firstId}${autoplay ? '?autoplay=1' : ''}`, request.url));
         }
       }

@@ -8,9 +8,9 @@ import { hash } from "bcrypt-ts";
 import { z } from "zod";
 
 const registerSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
-  password: z.string().min(6),
+  name: z.string().trim().min(2).max(100),
+  email: z.string().email().max(255),
+  password: z.string().min(6).max(128),
 });
 
 export async function POST(request: Request) {

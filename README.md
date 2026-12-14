@@ -82,8 +82,10 @@ cp .env.example .env.local
 npm run db:migrate
 # Start the dev server
 npm run dev
+```
 
-📁 Project Structure
+## 📁 Project Structure
+```text
 Cine-Stream/
 ├── src/
 │   ├── app/                    # Next.js App Router
@@ -113,8 +115,9 @@ Cine-Stream/
 │       └── manga-history.ts   # Reading progress storage
 ├── public/                    # Static assets & icons
 └── wrangler.toml              # Cloudflare configuration
+```
 
-📝 API Credits
+## 📝 API Credits
 TMDB - Movie and TV show metadata (themoviedb.org)
 Jikan - Anime metadata (jikan.moe)
 Manga Sources - WeebCentral & Asura Scans
@@ -123,7 +126,12 @@ Streaming Sources - All embed sources
 ⚠️ Disclaimer
 CineStream is for educational purposes only. All video and reading content is retrieved from third-party sources. Please support original creators and publishers by purchasing licensed media and subscribing to official services.
 
-📄 License
-MIT License - feel free to use this for your own projects!
+## 🔒 Security
+If you discover a security vulnerability, please follow the responsible disclosure process in [SECURITY.md](./SECURITY.md) instead of opening a public issue.
+
+## 📄 License
+Copyright (C) 2026 Raffay.
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the [LICENSE](./LICENSE) file for details. Anyone who modifies or hosts a modified version of CineStream over a network must disclose their complete source code under the same license and retain copyright attribution.
 
 Made with ❤️ using Next.js 15

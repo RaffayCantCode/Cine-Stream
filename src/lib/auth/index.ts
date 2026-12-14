@@ -65,6 +65,9 @@ function getAuth() {
 
             if (!user || !user.password) return null;
 
+            // Block suspended, banned, or inactive accounts from signing in
+            if (user.status && user.status !== "active") return null;
+
             const isValid = await compare(password, user.password);
             if (!isValid) return null;
 
@@ -84,15 +87,34 @@ function getAuth() {
       ],
       callbacks: {
         redirect: ({ url, baseUrl }) => {
-          // Allows relative callback URLs
-          if (url.startsWith("/")) return `${baseUrl}${url}`;
-          
+          // Allow safe relative callback URLs (reject protocol-relative "//evil.com")
+          if (url.startsWith("/") && !url.startsWith("//")) {
+            return `${baseUrl}${url}`;
+          }
+
           try {
-            // Check if the URL is an absolute URL
             const targetUrl = new URL(url);
-            // Allow redirects to the same host as the provided URL to fix custom domain logouts
-            // when NEXTAUTH_URL is hardcoded to the deployment domain.
-            return targetUrl.toString();
+            const allowedOrigin = new URL(baseUrl).origin;
+
+            // Only allow http/https redirects to the same origin (or explicitly configured hosts)
+            if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+              return baseUrl;
+            }
+
+            if (targetUrl.origin === allowedOrigin) {
+              return targetUrl.toString();
+            }
+
+            const extraHosts = (process.env.ALLOWED_REDIRECT_HOSTS || "")
+              .split(",")
+              .map((h) => h.trim().toLowerCase())
+              .filter(Boolean);
+
+            if (extraHosts.includes(targetUrl.hostname.toLowerCase())) {
+              return targetUrl.toString();
+            }
+
+            return baseUrl;
           } catch {
             return baseUrl;
           }

@@ -25,9 +25,18 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# local env files
-.env*.local
+# local env files & secrets
 .env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.db
 
 # vercel
 .vercel
