@@ -200,7 +200,7 @@ export function fetchAniListCoverColor(mediaId?: string | number | null): Promis
 
   const cacheKey = `${ANILIST_COLOR_CACHE_PREFIX}${id}`;
   try {
-    const cached = window.sessionStorage.getItem(cacheKey);
+    const cached = window.localStorage.getItem(cacheKey) ?? window.sessionStorage.getItem(cacheKey);
     if (cached !== null) return Promise.resolve(cached || null);
   } catch {}
 
@@ -225,8 +225,10 @@ export function fetchAniListCoverColor(mediaId?: string | number | null): Promis
       const json = await res.json();
       const color: string | null = json?.data?.Media?.coverImage?.color || null;
       try {
-        window.sessionStorage.setItem(cacheKey, color || "");
-      } catch {}
+        window.localStorage.setItem(cacheKey, color || "");
+      } catch {
+        try { window.sessionStorage.setItem(cacheKey, color || ""); } catch {}
+      }
       return color;
     } catch {
       return null;
@@ -413,7 +415,9 @@ export function getCachedCoverPalette(id?: string | number | null): CoverPalette
 
   if (typeof window !== "undefined") {
     try {
-      const raw = window.sessionStorage.getItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`);
+      const raw =
+        window.localStorage.getItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`) ??
+        window.sessionStorage.getItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (isValidCoverPalette(parsed)) {
@@ -432,9 +436,12 @@ export function setCachedCoverPalette(id: string | number, palette: CoverPalette
 
   animePaletteCache.set(key, palette);
   if (typeof window !== "undefined") {
+    const serialized = JSON.stringify(palette);
     try {
-      window.sessionStorage.setItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`, JSON.stringify(palette));
-    } catch {}
+      window.localStorage.setItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`, serialized);
+    } catch {
+      try { window.sessionStorage.setItem(`${ANIME_PALETTE_CACHE_PREFIX}${key}`, serialized); } catch {}
+    }
   }
 }
 
@@ -468,16 +475,18 @@ export function resolveAnimeCoverPalette(opts: {
       }
 
       if (opts.posterUrl) {
-        const proxied = await extractCoverPalette(proxiedImageUrl(opts.posterUrl));
-        if (proxied) {
-          setCachedCoverPalette(key, proxied);
-          return proxied;
-        }
-
+        // Try direct CORS image sampling first (0 Cloudflare Worker requests),
+        // only fall back to /api/image-proxy if the remote CDN taints the canvas.
         const sampled = await extractCoverPalette(opts.posterUrl);
         if (sampled) {
           setCachedCoverPalette(key, sampled);
           return sampled;
+        }
+
+        const proxied = await extractCoverPalette(proxiedImageUrl(opts.posterUrl));
+        if (proxied) {
+          setCachedCoverPalette(key, proxied);
+          return proxied;
         }
       }
 

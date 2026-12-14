@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -124,8 +124,24 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
     };
   });
 
+  const userSelectedTypeRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (typeof window !== "undefined" && sources.length > 0) {
+      // If the user explicitly switched sources in this session, keep their chosen
+      // provider type even if async sourceConfig arrives and re-computes `sources`.
+      if (userSelectedTypeRef.current) {
+        const pinned = sources.find((s) => s.type === userSelectedTypeRef.current);
+        if (pinned) {
+          setActiveSource((prev) =>
+            prev.type === pinned.type && prev.url === pinned.url && prev.name === pinned.name
+              ? prev
+              : pinned
+          );
+          return;
+        }
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const sourceParam = urlParams.get("source");
       // Clean up legacy global preference so new entries start fresh on Source 1
@@ -136,20 +152,22 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
 
       let selected: StreamingSource | undefined;
       if (sourceParam) {
-        const num = parseInt(sourceParam, 10);
-        if (!isNaN(num) && num >= 1 && num <= sources.length) {
-          selected = sources[num - 1];
-        } else {
-          selected = sources.find((s) => s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
+        selected = sources.find((s) => s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
+        if (!selected) {
+          const num = parseInt(sourceParam, 10);
+          if (!isNaN(num) && num >= 1 && num <= sources.length) {
+            selected = sources[num - 1];
+          }
         }
       }
 
       if (!selected && savedSource) {
-        const num = parseInt(savedSource, 10);
-        if (!isNaN(num) && num >= 1 && num <= sources.length) {
-          selected = sources[num - 1];
-        } else {
-          selected = sources.find((s) => s.type === savedSource);
+        selected = sources.find((s) => s.type === savedSource);
+        if (!selected) {
+          const num = parseInt(savedSource, 10);
+          if (!isNaN(num) && num >= 1 && num <= sources.length) {
+            selected = sources[num - 1];
+          }
         }
       }
 
@@ -283,14 +301,13 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
         onSelectServer={(srv) => {
           const found = sources.find((s) => s.type === srv.key || s.name === srv.name);
           if (found) {
+            userSelectedTypeRef.current = found.type;
             setActiveSource(found);
             if (typeof window !== "undefined") {
-              const sourceIndex = sources.findIndex((s) => s.type === found.type);
-              const sourceNum = sourceIndex >= 0 ? sourceIndex + 1 : 1;
-              sessionStorage.setItem(`cinestream_movie_source_${movieId}`, String(sourceNum));
               try {
+                sessionStorage.setItem(`cinestream_movie_source_${movieId}`, found.type);
                 const url = new URL(window.location.href);
-                url.searchParams.set("source", String(sourceNum));
+                url.searchParams.set("source", found.type);
                 window.history.replaceState(null, "", url.toString());
               } catch {}
             }

@@ -1,13 +1,15 @@
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { customThemes } from "@/lib/db/schema";
 import { desc, eq } from "drizzle-orm";
 import { getCachedThemes, setCachedThemes } from "@/lib/server-cache";
+import { withEdgeCache } from "@/lib/edge-cache";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 600 }, async () => {
   const cached = getCachedThemes();
   if (cached) {
     return NextResponse.json(
@@ -47,4 +49,5 @@ export async function GET() {
     console.error("[Themes API] GET Error:", error);
     return NextResponse.json({ success: false, themes: [] }, { status: 500 });
   }
+  });
 }

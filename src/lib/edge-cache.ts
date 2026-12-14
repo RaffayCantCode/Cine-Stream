@@ -1,0 +1,92 @@
+/**
+ * Cloudflare Edge Cache (`caches.default`) wrapper for public GET API routes.
+ *
+ * Unlike module-level JS Maps (which are wiped on every Cloudflare isolate cold
+ * start), `caches.default` persists at the Cloudflare PoP level across isolates
+ * and returns cached responses in <1ms CPU without running D1 queries or
+ * upstream TMDB/scraper fan-outs.
+ *
+ * Safely falls back to executing `producer()` directly in local Node dev where
+ * `caches.default` is unavailable.
+ */
+
+interface EdgeCacheOptions {
+  /** Edge cache TTL in seconds (s-maxage / Cloudflare-CDN-Cache-Control). */
+  edgeTtlSeconds: number;
+  /** Optional browser max-age in seconds (defaults to edgeTtlSeconds / 2, capped at 1800s). */
+  browserTtlSeconds?: number;
+  /** Optional stale-while-revalidate window in seconds (defaults to edgeTtlSeconds * 2). */
+  swrSeconds?: number;
+}
+
+function getEdgeCache(): Cache | null {
+  try {
+    const cachesApi = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    return cachesApi?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function withEdgeCache(
+  request: Request,
+  options: EdgeCacheOptions,
+  producer: () => Promise<Response>
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return producer();
+  }
+
+  const url = new URL(request.url);
+  // Allow explicit cache-busting (e.g. Admin Panel ?t=...) to bypass edge cache
+  if (url.searchParams.has("t")) {
+    return producer();
+  }
+
+  const edgeCache = getEdgeCache();
+  const cacheKey = edgeCache ? new Request(url.toString(), { method: "GET" }) : null;
+
+  if (edgeCache && cacheKey) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        return hit;
+      }
+    } catch {}
+  }
+
+  const response = await producer();
+  if (!response.ok) {
+    return response;
+  }
+
+  const edgeTtl = Math.max(30, options.edgeTtlSeconds);
+  const browserTtl =
+    options.browserTtlSeconds ?? Math.min(Math.max(Math.floor(edgeTtl / 2), 60), 1800);
+  const swr = options.swrSeconds ?? edgeTtl * 2;
+
+  const headers = new Headers(response.headers);
+  headers.set(
+    "Cache-Control",
+    `public, max-age=${browserTtl}, s-maxage=${edgeTtl}, stale-while-revalidate=${swr}`
+  );
+  headers.set("CDN-Cache-Control", `public, max-age=${edgeTtl}, stale-while-revalidate=${swr}`);
+  headers.set(
+    "Cloudflare-CDN-Cache-Control",
+    `public, max-age=${edgeTtl}, stale-while-revalidate=${swr}`
+  );
+
+  const cacheableResponse = new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+
+  if (edgeCache && cacheKey) {
+    try {
+      await edgeCache.put(cacheKey, cacheableResponse.clone());
+    } catch {}
+  }
+
+  return cacheableResponse;
+}

@@ -1,6 +1,7 @@
 export const runtime = 'edge';
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 export const revalidate = 1800;
 
@@ -51,7 +52,8 @@ function compactHomeItem(item: any) {
   };
 }
 
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 600 }, async () => {
   try {
     // Keep outbound TMDB fan-out compact (14 calls) and deterministic per hour
     // so Cloudflare Edge Cache stays warm across isolates.
@@ -148,5 +150,6 @@ export async function GET(_request: NextRequest) {
     console.error("[TMDB Home API Error]:", error);
     return Response.json({ error: "Failed to fetch home media" }, { status: 500 });
   }
+  });
 }
 

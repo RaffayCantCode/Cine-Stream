@@ -1,13 +1,15 @@
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { siteSpotlight } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getCachedSpotlight, setCachedSpotlight } from "@/lib/server-cache";
+import { withEdgeCache } from "@/lib/edge-cache";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 600 }, async () => {
   const cached = getCachedSpotlight();
   if (cached) {
     return NextResponse.json(cached, {
@@ -66,4 +68,5 @@ export async function GET() {
     console.error("[Spotlight API] GET Error:", error);
     return NextResponse.json({ success: false, enabled: false, spotlight: null }, { status: 500 });
   }
+  });
 }

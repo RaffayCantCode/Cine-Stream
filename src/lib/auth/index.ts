@@ -8,7 +8,7 @@ import { getDb } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { recordUserActivity } from "@/lib/user-activity";
 
-const ROLE_CACHE_TTL_MS = 5 * 60 * 1000;
+const ROLE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes (admin APIs still verify directly against DB)
 const roleCache = new Map<string, { role: string; expiresAt: number }>();
 
 function cacheRole(userId: string, role: string) {
@@ -128,17 +128,24 @@ function getAuth() {
           },
         }),
         jwt: async ({ token, user }) => {
+          const now = Date.now();
           if (user) {
             token.sub = user.id;
             token.role = (user as any).role || "user";
+            token.roleCheckedAt = now;
             if (token.sub) {
               cacheRole(token.sub, token.role as string);
             }
           }
           if (token.sub) {
+            const lastChecked = typeof token.roleCheckedAt === "number" ? token.roleCheckedAt : 0;
+            if (lastChecked > 0 && now - lastChecked < ROLE_CACHE_TTL_MS) {
+              return token;
+            }
             const cached = roleCache.get(token.sub);
-            if (cached && cached.expiresAt > Date.now()) {
+            if (cached && cached.expiresAt > now) {
               token.role = cached.role;
+              token.roleCheckedAt = now;
             } else {
               const database = getDatabase();
               if (database) {
@@ -149,6 +156,7 @@ function getAuth() {
                   });
                   if (dbUser?.role) {
                     token.role = dbUser.role;
+                    token.roleCheckedAt = now;
                     cacheRole(token.sub, dbUser.role);
                   }
                 } catch {

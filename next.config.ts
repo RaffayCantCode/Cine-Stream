@@ -105,14 +105,6 @@ const nextConfig: NextConfig = {
               source: "/",
               headers: [{ key: "Clear-Site-Data", value: '"cache"' }],
             },
-            {
-              source: "/calendar",
-              headers: [{ key: "Clear-Site-Data", value: '"cache"' }],
-            },
-            {
-              source: "/shorts",
-              headers: [{ key: "Clear-Site-Data", value: '"cache"' }],
-            },
           ]
         : []),
       {

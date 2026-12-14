@@ -125,22 +125,58 @@ export function resolveSourceConfig(
   return entries.map(({ key, tag }) => ({ key, tag }));
 }
 
-// Client-side fetch with a short in-memory cache + in-flight deduplication to respect API request quotas.
+// Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v1";
+const SOURCE_CONFIG_TTL_MS = 10 * 60_000; // 10 minutes
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;
+
+function readStoredSourceConfig(): { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SOURCE_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.ts === "number" && parsed.data && Date.now() - parsed.ts < SOURCE_CONFIG_TTL_MS) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function writeStoredSourceConfig(entry: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> }): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SOURCE_CONFIG_STORAGE_KEY, JSON.stringify(entry));
+  } catch {}
+}
 
 export function clearSourceConfigCache(): void {
   fetchCache = null;
   inflightConfigPromise = null;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(SOURCE_CONFIG_STORAGE_KEY);
+    } catch {}
+  }
 }
 
 export function setSourceConfigCache(data: Record<SourceCategory, SourceConfigEntry[]>): void {
-  fetchCache = { ts: Date.now(), data };
+  const entry = { ts: Date.now(), data };
+  fetchCache = entry;
+  writeStoredSourceConfig(entry);
 }
 
 export async function fetchSourceConfig(forceFresh = false): Promise<Record<SourceCategory, SourceConfigEntry[]>> {
-  if (!forceFresh && fetchCache && Date.now() - fetchCache.ts < 60_000) { // 1 minute client memory cache
+  if (!forceFresh && fetchCache && Date.now() - fetchCache.ts < SOURCE_CONFIG_TTL_MS) {
     return fetchCache.data;
+  }
+  if (!forceFresh) {
+    const stored = readStoredSourceConfig();
+    if (stored) {
+      fetchCache = stored;
+      return stored.data;
+    }
   }
   if (!forceFresh && inflightConfigPromise) {
     return inflightConfigPromise;
@@ -148,13 +184,16 @@ export async function fetchSourceConfig(forceFresh = false): Promise<Record<Sour
 
   const task = (async (): Promise<Record<SourceCategory, SourceConfigEntry[]>> => {
     try {
-      const url = `/api/stream/sources?t=${Date.now()}`;
-      const res = await fetch(url, { cache: "no-store" });
+      // Only bust CDN cache when explicitly forced (e.g., after Admin Panel edits)
+      const url = forceFresh ? `/api/stream/sources?t=${Date.now()}` : `/api/stream/sources`;
+      const res = await fetch(url, forceFresh ? { cache: "no-store" } : undefined);
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data) {
           const data = json.data as Record<SourceCategory, SourceConfigEntry[]>;
-          fetchCache = { ts: Date.now(), data };
+          const entry = { ts: Date.now(), data };
+          fetchCache = entry;
+          writeStoredSourceConfig(entry);
           return data;
         }
       }

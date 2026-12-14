@@ -10,7 +10,6 @@ export const BackToTopButton = memo(function BackToTopButton() {
 
   const isImmersiveRoute =
     pathname?.startsWith("/watch") ||
-    pathname?.startsWith("/shorts") ||
     pathname?.includes("/read/");
 
   useEffect(() => {

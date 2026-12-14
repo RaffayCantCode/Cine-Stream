@@ -21,14 +21,6 @@ const ContinueWatching = dynamic(
   () => import("@/components/ContinueWatching").then((m) => m.ContinueWatching),
   { ssr: false }
 );
-const BecauseYouWatchedRow = dynamic(
-  () => import("@/components/BecauseYouWatchedRow").then((m) => m.BecauseYouWatchedRow),
-  { ssr: false }
-);
-const HomeCalendarShortsHub = dynamic(
-  () => import("@/components/HomeCalendarShortsHub").then((m) => m.HomeCalendarShortsHub),
-  { ssr: false }
-);
 const TrendingProvidersHub = dynamic(
   () => import("@/components/TrendingProvidersHub").then((m) => m.TrendingProvidersHub),
   { ssr: false }
@@ -1619,15 +1611,34 @@ export default function Home() {
             />
           </LazySection>
 
-          {/* ─── RELEASE CALENDAR & SHORTS DISCOVERY HUB ─── */}
+          {/* ─── THEMATIC UNIVERSE (BROWSE BY MOOD) ─── */}
           <LazySection show={revealedSections >= 1} placeholderHeight={220}>
-            <HomeCalendarShortsHub
-              previewItems={[...trendingMoviesToday.slice(0, 3), ...trendingTvToday.slice(0, 3)]}
-            />
-          </LazySection>
+            <SectionHeading title="Browse by Mood" subtitle="Pick your vibe" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-5 2xl:grid-cols-10 gap-2.5 md:gap-3">
+              {MOOD_CATEGORIES.map((g) => (
+                <Link
+                  key={g.id}
+                  href={`/browse/theme/${g.id}?shuffle=1${moodSeed ? `&seed=${encodeURIComponent(moodSeed)}` : ""}`}
+                  prefetch={false}
+                  className="group relative overflow-hidden rounded-xl flex flex-col justify-between p-3.5 h-[92px] transition-all duration-300 hover:brightness-110 hover:scale-[1.02] active:scale-[0.98] ring-1 ring-white/[0.06] shadow-[0_10px_24px_rgba(0,0,0,0.18)]"
+                  style={{ backgroundColor: g.color }}
+                >
+                  {/* Title */}
+                  <span className="text-white font-black text-base leading-tight tracking-tight drop-shadow-sm z-10 relative">
+                    {g.name}
+                  </span>
 
-          {/* ─── BECAUSE YOU WATCHED (MIXED MOVIES & TV) ─── */}
-          <BecauseYouWatchedRow />
+                  {/* Rotated poster-card element — Spotify style */}
+                  <div
+                    className="absolute bottom-[-8px] right-[-8px] w-[62px] h-[62px] rounded-lg shadow-2xl flex items-center justify-center text-3xl rotate-[20deg] transition-transform duration-500 group-hover:scale-105"
+                    style={{ backgroundColor: g.iconBg, boxShadow: `0 8px 24px rgba(0,0,0,0.5)` }}
+                  >
+                    {g.icon}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </LazySection>
 
           {/* ─── 2. ALL-TIME POPULAR MOVIES ─── */}
           <LazySection show={revealedSections >= 2} placeholderHeight={360}>
@@ -1656,34 +1667,6 @@ export default function Home() {
           {/* ─── STREAMING SERVICES HUB ─── */}
           <LazySection show={revealedSections >= 4} placeholderHeight={380}>
             <TrendingProvidersHub />
-          </LazySection>
-
-          {/* ─── THEMATIC UNIVERSE ─── */}
-          <LazySection show={revealedSections >= 5} placeholderHeight={220}>
-            <SectionHeading title="Browse by Mood" subtitle="Pick your vibe" />
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-5 2xl:grid-cols-10 gap-2.5 md:gap-3">
-              {MOOD_CATEGORIES.map((g) => (
-                <Link
-                  key={g.id}
-                  href={`/browse/theme/${g.id}?shuffle=1${moodSeed ? `&seed=${encodeURIComponent(moodSeed)}` : ""}`}
-                  className="group relative overflow-hidden rounded-xl flex flex-col justify-between p-3.5 h-[92px] transition-all duration-300 hover:brightness-110 hover:scale-[1.02] active:scale-[0.98] ring-1 ring-white/[0.06] shadow-[0_10px_24px_rgba(0,0,0,0.18)]"
-                  style={{ backgroundColor: g.color }}
-                >
-                  {/* Title */}
-                  <span className="text-white font-black text-base leading-tight tracking-tight drop-shadow-sm z-10 relative">
-                    {g.name}
-                  </span>
-
-                  {/* Rotated poster-card element — Spotify style */}
-                  <div
-                    className="absolute bottom-[-8px] right-[-8px] w-[62px] h-[62px] rounded-lg shadow-2xl flex items-center justify-center text-3xl rotate-[20deg] transition-transform duration-500 group-hover:scale-105"
-                    style={{ backgroundColor: g.iconBg, boxShadow: `0 8px 24px rgba(0,0,0,0.5)` }}
-                  >
-                    {g.icon}
-                  </div>
-                </Link>
-              ))}
-            </div>
           </LazySection>
 
           {/* ─── EPIC FRANCHISES ─── */}

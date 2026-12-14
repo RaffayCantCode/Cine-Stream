@@ -1,14 +1,16 @@
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { customHomeSections } from "@/lib/db/schema";
 import { asc, eq } from "drizzle-orm";
 import { getCachedHomeSections, setCachedHomeSections } from "@/lib/server-cache";
 import { isTmdbAnime } from "@/lib/utils";
+import { withEdgeCache } from "@/lib/edge-cache";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 600 }, async () => {
   const cached = getCachedHomeSections();
   if (cached) {
     return NextResponse.json(
@@ -80,4 +82,5 @@ export async function GET() {
     console.error("[Home Sections API] GET Error:", error);
     return NextResponse.json({ success: false, sections: [] }, { status: 500 });
   }
+  });
 }

@@ -131,8 +131,6 @@ export const AnimeCard = memo(function AnimeCard({ item, index = 0, rank, priori
       <Link
         href={`/anime/${item.id}`}
         prefetch={false}
-        onMouseEnter={schedulePreload}
-        onMouseLeave={cancelScheduledPreload}
         onTouchStart={handlePreload}
         onPointerDown={handlePreload}
         onClick={handleClick}

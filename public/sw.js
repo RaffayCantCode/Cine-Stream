@@ -1,11 +1,67 @@
 // CineStream Service Worker
 // Strategy: Fast Network-first with timeout for HTML, Cache-first for static + images
 // CACHE_VERSION is updated to bust previous worker cache.
-const CACHE_VERSION = 'v37-bounded-image-cache';
+const CACHE_VERSION = 'v38-public-api-cache';
 const CACHE_NAME = `cinestream-${CACHE_VERSION}`;
 const IMAGE_CACHE = `cinestream-images-${CACHE_VERSION}`;
 const STATIC_CACHE = `cinestream-static-${CACHE_VERSION}`;
+const API_CACHE = `cinestream-api-${CACHE_VERSION}`;
 const MAX_IMAGE_CACHE_ENTRIES = 250;
+const MAX_API_CACHE_ENTRIES = 150;
+
+let apiWritesSinceTrim = 0;
+async function trimApiCache(cache) {
+  apiWritesSinceTrim++;
+  if (apiWritesSinceTrim < 20) return;
+  apiWritesSinceTrim = 0;
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_API_CACHE_ENTRIES) {
+      const excess = keys.length - MAX_API_CACHE_ENTRIES;
+      await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    }
+  } catch {}
+}
+
+function getPublicApiTtlMs(url) {
+  const p = url.pathname;
+  // Never cache private, auth, admin, user-specific, or explicitly cache-busted calls
+  if (
+    url.searchParams.has('t') ||
+    p.startsWith('/api/auth') ||
+    p.startsWith('/api/admin') ||
+    p.startsWith('/api/watch-history') ||
+    p.startsWith('/api/watchlist') ||
+    p.startsWith('/api/user') ||
+    p.startsWith('/api/preferences') ||
+    p.startsWith('/api/contact') ||
+    p.startsWith('/api/manga/history') ||
+    p.startsWith('/api/anime/redirect') ||
+    p.startsWith('/api/stream/resolve') ||
+    p.startsWith('/api/stream/health') ||
+    p.startsWith('/api/subtitles')
+  ) {
+    return 0;
+  }
+  if (p.startsWith('/api/tmdb/genres/') || p.startsWith('/api/tmdb/logo')) {
+    return 24 * 60 * 60 * 1000; // 24 hours
+  }
+  if (p.startsWith('/api/tmdb/') || p.startsWith('/api/anime/') || p.startsWith('/api/manga/')) {
+    return 30 * 60 * 1000; // 30 minutes
+  }
+  if (p === '/api/stream/sources') {
+    return 10 * 60 * 1000; // 10 minutes
+  }
+  if (
+    p === '/api/home-sections' ||
+    p === '/api/spotlight' ||
+    p === '/api/themes' ||
+    p === '/api/announcements'
+  ) {
+    return 15 * 60 * 1000; // 15 minutes
+  }
+  return 0;
+}
 
 let imageWritesSinceTrim = 0;
 async function trimImageCache(cache) {
@@ -46,7 +102,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => ![CACHE_NAME, IMAGE_CACHE, STATIC_CACHE].includes(k))
+          .filter((k) => ![CACHE_NAME, IMAGE_CACHE, STATIC_CACHE, API_CACHE].includes(k))
           .map((k) => caches.delete(k))
       )
     )
@@ -170,9 +226,61 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache API responses in the service worker — let the CDN/server handle it.
+  // Cache-first for same-origin /api/image-proxy so proxied manga pages & covers
+  // never re-hit the Cloudflare Worker on the same device.
+  if (url.pathname === '/api/image-proxy') {
+    event.respondWith(
+      caches.open(IMAGE_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response && response.ok) {
+          cache.put(request, response.clone()).then(() => trimImageCache(cache)).catch(() => {});
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
+  // TTL-bounded cache for read-only public GET API routes to dramatically cut
+  // Cloudflare Worker requests while keeping user/admin data strictly live.
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(request));
+    const ttlMs = getPublicApiTtlMs(url);
+    if (ttlMs <= 0) {
+      event.respondWith(fetch(request));
+      return;
+    }
+
+    event.respondWith(
+      caches.open(API_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) {
+          const cachedAt = Number(cached.headers.get('x-sw-cached-at') || 0);
+          if (cachedAt > 0 && Date.now() - cachedAt < ttlMs) {
+            return cached;
+          }
+        }
+        try {
+          const response = await fetch(request);
+          if (response && response.ok) {
+            const headers = new Headers(response.headers);
+            headers.set('x-sw-cached-at', String(Date.now()));
+            const body = await response.clone().arrayBuffer();
+            const stamped = new Response(body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers,
+            });
+            cache.put(request, stamped).then(() => trimApiCache(cache)).catch(() => {});
+          }
+          return response;
+        } catch (err) {
+          if (cached) return cached;
+          throw err;
+        }
+      })
+    );
     return;
   }
 

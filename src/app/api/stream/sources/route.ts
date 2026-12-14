@@ -1,11 +1,12 @@
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { streamingSourceConfig } from "@/lib/db/schema";
 import { resolveSourceConfig, type SourceCategory } from "@/lib/streaming-config";
 import { getCachedStreamingSources, setCachedStreamingSources } from "@/lib/server-cache";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 const cacheHeaders = {
   "Cache-Control": "public, max-age=60, s-maxage=120, stale-while-revalidate=300",
@@ -13,61 +14,63 @@ const cacheHeaders = {
   "Cloudflare-CDN-Cache-Control": "public, max-age=120",
 };
 
-export async function GET() {
-  const cached = getCachedStreamingSources();
-  if (cached) {
-    return NextResponse.json(
-      {
-        success: true,
-        data: cached,
-      },
-      {
-        headers: cacheHeaders,
-      }
-    );
-  }
-
-  try {
-    let rows: { category: string; sourceKey: string; position: number; tag: string }[] = [];
-    try {
-      const db = getDb();
-      rows = await db.select().from(streamingSourceConfig);
-    } catch {}
-
-    const forCategory = (category: SourceCategory) =>
-      resolveSourceConfig(
-        category,
-        rows.filter((r) => r.category === category)
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 300, browserTtlSeconds: 180 }, async () => {
+    const cached = getCachedStreamingSources();
+    if (cached) {
+      return NextResponse.json(
+        {
+          success: true,
+          data: cached,
+        },
+        {
+          headers: cacheHeaders,
+        }
       );
+    }
 
-    const payload = {
-      movie: forCategory("movie"),
-      anime: forCategory("anime"),
-    };
+    try {
+      let rows: { category: string; sourceKey: string; position: number; tag: string }[] = [];
+      try {
+        const db = getDb();
+        rows = await db.select().from(streamingSourceConfig);
+      } catch {}
 
-    setCachedStreamingSources(payload, 60 * 1000);
+      const forCategory = (category: SourceCategory) =>
+        resolveSourceConfig(
+          category,
+          rows.filter((r) => r.category === category)
+        );
 
-    return NextResponse.json(
-      {
-        success: true,
-        data: payload,
-      },
-      { headers: cacheHeaders }
-    );
-  } catch (error) {
-    const fallback = {
-      movie: resolveSourceConfig("movie", []),
-      anime: resolveSourceConfig("anime", []),
-    };
+      const payload = {
+        movie: forCategory("movie"),
+        anime: forCategory("anime"),
+      };
 
-    return NextResponse.json(
-      {
-        success: true,
-        data: fallback,
-      },
-      {
-        headers: cacheHeaders,
-      }
-    );
-  }
+      setCachedStreamingSources(payload, 5 * 60 * 1000);
+
+      return NextResponse.json(
+        {
+          success: true,
+          data: payload,
+        },
+        { headers: cacheHeaders }
+      );
+    } catch {
+      const fallback = {
+        movie: resolveSourceConfig("movie", []),
+        anime: resolveSourceConfig("anime", []),
+      };
+
+      return NextResponse.json(
+        {
+          success: true,
+          data: fallback,
+        },
+        {
+          headers: cacheHeaders,
+        }
+      );
+    }
+  });
 }

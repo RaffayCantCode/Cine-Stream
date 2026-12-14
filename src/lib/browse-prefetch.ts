@@ -13,7 +13,8 @@ export type BrowseKind = "movies" | "tv";
  * fetchJson session cache serve the page instantly on every later visit.
  */
 const START_PAGE_KEY_PREFIX = "cinestream_browse_start_page_";
-const MAX_START_PAGE = 100;
+// Keep random start pages bounded so Cloudflare CDN cache stays hot (>90% hit rate)
+const MAX_START_PAGE = 12;
 
 export function getBrowseStartPage(kind: BrowseKind): number {
   if (typeof window === "undefined") return 1;
@@ -51,7 +52,7 @@ export function getAnimeBrowseStartPage(): number {
   try {
     let s = window.sessionStorage.getItem("sv_anime_browse_page");
     if (!s) {
-      s = String(Math.floor(Math.random() * 40) + 1);
+      s = String(Math.floor(Math.random() * 10) + 1);
       window.sessionStorage.setItem("sv_anime_browse_page", s);
     }
     return parseInt(s, 10) || 1;
@@ -111,66 +112,16 @@ let primaryRoutePrefetchScheduled = false;
  * Skipped on save-data / 2G connections, where the extra downloads would cost
  * more than they save.
  */
-export function prefetchPrimaryBrowseRoutes(prefetch: RoutePrefetch): void {
-  if (typeof window === "undefined" || primaryRoutePrefetchScheduled) return;
-
-  const connection = (
-    navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }
-  ).connection;
-  if (connection?.saveData) return;
-  if (connection?.effectiveType && /(^|-)2g$/.test(connection.effectiveType)) {
-    return;
-  }
-
+export function prefetchPrimaryBrowseRoutes(_prefetch: RoutePrefetch): void {
+  // Intentionally disabled automatic mount-time prefetching of 6 routes to save
+  // Cloudflare Worker request quotas; routes warm on hover/click intent instead.
   primaryRoutePrefetchScheduled = true;
-
-  const run = () => {
-    prefetch("/browse/movies");
-    prefetch("/browse/tv");
-    prefetch("/anime");
-    prefetch("/manga");
-    prefetch("/search");
-    prefetch("/watchlist");
-  };
-
-  // Start warming primary nav routes immediately once the first paint settles.
-  window.setTimeout(run, 250);
 }
 
 let primaryPrefetchScheduled = false;
 
-/**
- * Warm the primary Movies/TV browse data once per browser session, shortly
- * after the first page settles. Those destinations are the main navigation
- * targets, so having their first page ready makes them open instantly even
- * when the visitor goes straight from the home page without hovering.
- *
- * Skipped entirely for save-data / 2G connections, where the extra requests
- * would cost more than they save.
- */
-export function prefetchPrimaryBrowse(pathname?: string | null): void {
-  if (typeof window === "undefined" || primaryPrefetchScheduled) return;
-
-  const connection = (
-    navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }
-  ).connection;
-  if (connection?.saveData) return;
-  if (connection?.effectiveType && /(^|-)2g$/.test(connection.effectiveType)) {
-    return;
-  }
-
+export function prefetchPrimaryBrowse(_pathname?: string | null): void {
+  // Intentionally disabled automatic mount-time TMDB/AniList fan-out so landing
+  // on the site doesn't burn 4+ Worker requests before the user navigates.
   primaryPrefetchScheduled = true;
-
-  const run = () => {
-    if (!pathname?.startsWith("/browse/movies")) prefetchBrowse("movies");
-    if (!pathname?.startsWith("/browse/tv")) prefetchBrowse("tv");
-    if (pathname !== "/anime") prefetchAnimeBrowse();
-  };
-
-  // Let the current page's critical content and images start first.
-  window.setTimeout(run, 650);
 }

@@ -164,9 +164,6 @@ export const MediaCard = memo(function MediaCard({ item, index = 0, rank, priori
       <Link
         href={link}
         prefetch={false}
-        onMouseEnter={scheduleWarm}
-        onMouseLeave={cancelScheduledWarm}
-        onFocus={warmDestination}
         onPointerDown={warmDestination}
         onTouchStart={warmDestination}
         className={`group relative block shrink-0 transition-all duration-300 ease-out hover:scale-[1.02] hover:-translate-y-2 hover:z-20 focus:outline-none hover:will-change-transform ${

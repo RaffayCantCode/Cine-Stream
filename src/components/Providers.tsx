@@ -127,9 +127,11 @@ export function Providers({ children }: ProvidersProps) {
           }
         });
 
-        // Check for updates whenever user returns to the app or tab
+        // Check for SW updates at most once every 30 minutes when returning to the tab
+        let lastSwCheck = Date.now();
         handleVisibilityChange = () => {
-          if (document.visibilityState === "visible") {
+          if (document.visibilityState === "visible" && Date.now() - lastSwCheck > 30 * 60 * 1000) {
+            lastSwCheck = Date.now();
             registration.update().catch(() => {});
           }
         };

@@ -58,7 +58,6 @@ const classicSidebarItems: { href: string; icon: any; label: string }[] = [
 function shouldHideGlobalSidebar(pathname: string | null): boolean {
   if (!pathname) return false;
   if (pathname === "/watch" || pathname.startsWith("/watch/")) return true;
-  if (pathname === "/shorts" || pathname.startsWith("/shorts/")) return true;
   if (pathname === "/landing" || pathname.startsWith("/landing/")) return true;
   if (/^\/manga\/[^/]+\/read(\/|$)/.test(pathname)) return true;
   return false;

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 
 const logoCache = new Map<string, string | null>();
 const artworkCache = new Map<string, { backdropUrl: string | null; posterUrl: string | null }>();
+const inflightLogoRequests = new Map<string, Promise<{ logoUrl: string | null; backdropUrl: string | null; posterUrl: string | null } | null>>();
 
 export function useMediaLogo(
   id: string | number,
@@ -43,8 +44,8 @@ export function useMediaLogo(
 
     if (typeof window !== "undefined") {
       try {
-        const savedLogo = sessionStorage.getItem(`logo_v7_${cacheKey}`);
-        const savedArt = sessionStorage.getItem(`artwork_v1_${cacheKey}`);
+        const savedLogo = localStorage.getItem(`logo_v7_${cacheKey}`) ?? sessionStorage.getItem(`logo_v7_${cacheKey}`);
+        const savedArt = localStorage.getItem(`artwork_v1_${cacheKey}`) ?? sessionStorage.getItem(`artwork_v1_${cacheKey}`);
         if (savedLogo || savedArt) {
           if (savedLogo) {
             const resolved = savedLogo === "__NONE__" ? null : savedLogo;
@@ -69,14 +70,25 @@ export function useMediaLogo(
       ? `/api/tmdb/logo?id=${encodeURIComponent(id)}&title=${encodeURIComponent(safeTitle)}&type=anime`
       : `/api/tmdb/logo?id=${id}&type=${type}${safeTitle ? `&title=${encodeURIComponent(safeTitle)}` : ""}`;
 
-    fetch(url, { cache: "force-cache" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+    let req = inflightLogoRequests.get(url);
+    if (!req) {
+      req = fetch(url, { cache: "force-cache" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null)
+        .finally(() => {
+          inflightLogoRequests.delete(url);
+        });
+      inflightLogoRequests.set(url, req);
+    }
+
+    req.then((data) => {
         if (cancelled) return;
         const resolvedLogo = data?.logoUrl || null;
         logoCache.set(cacheKey, resolvedLogo);
         if (typeof window !== "undefined") {
-          try { sessionStorage.setItem(`logo_v7_${cacheKey}`, resolvedLogo || "__NONE__"); } catch {}
+          try { localStorage.setItem(`logo_v7_${cacheKey}`, resolvedLogo || "__NONE__"); } catch {
+            try { sessionStorage.setItem(`logo_v7_${cacheKey}`, resolvedLogo || "__NONE__"); } catch {}
+          }
         }
         setLogoUrl(resolvedLogo);
 
@@ -86,15 +98,11 @@ export function useMediaLogo(
         };
         artworkCache.set(cacheKey, art);
         if (typeof window !== "undefined" && (art.backdropUrl || art.posterUrl)) {
-          try { sessionStorage.setItem(`artwork_v1_${cacheKey}`, JSON.stringify(art)); } catch {}
+          try { localStorage.setItem(`artwork_v1_${cacheKey}`, JSON.stringify(art)); } catch {
+            try { sessionStorage.setItem(`artwork_v1_${cacheKey}`, JSON.stringify(art)); } catch {}
+          }
         }
         setArtwork(art);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        logoCache.set(cacheKey, null);
-        setLogoUrl(null);
         setLoading(false);
       });
 

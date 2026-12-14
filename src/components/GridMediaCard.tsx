@@ -157,9 +157,6 @@ export function GridMediaCard({ item, index = 0, action, className }: GridMediaC
         <Link
           href={link}
           prefetch={false}
-          onMouseEnter={scheduleWarm}
-          onMouseLeave={cancelScheduledWarm}
-          onFocus={warmDestination}
           onPointerDown={warmDestination}
           onTouchStart={warmDestination}
           className="absolute inset-0 block focus:outline-none z-10"
