@@ -1,56 +1,48 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  invalidateOriginWarmup,
-  preconnectEmbedOrigins,
-  probeOriginReachability,
-  type OriginProbeResult,
-} from "@/lib/embed-warmup";
+import { preconnectEmbedOrigins } from "@/lib/embed-warmup";
 
 export type EmbedConnectionStatus =
   | "idle"
   | "offline"
   | "connecting"
   | "slow"
-  | "retrying"
   | "ready"
   | "error";
 
 export interface UseEmbedConnectionOptions {
   /** Primary embed URL for the currently selected source. */
   url: string | null | undefined;
-  /** Optional fallback mirror URLs for this same source (cycled on retry). */
+  /** Optional fallback mirror URLs for this same source (cycled on manual retry). */
   alternateUrls?: readonly string[];
-  /** Unique identifier for the current source/media combination (e.g. `${mediaId}-${server}`). */
+  /** Unique identifier for the current source/media combination. */
   sourceKey: string;
   /** Whether the iframe is allowed to load (e.g. false while waiting for Click-to-Play). */
   enabled?: boolean;
-  /** Optional external reload counter; incrementing triggers a clean fresh retry of the active source. */
+  /** Optional external reload counter; incrementing triggers a clean fresh reload of the active source. */
   reloadSignal?: number;
-  /** Display name of the current source for user-facing error messages. */
+  /** Display name of the current source for user-facing messages. */
   sourceName?: string;
-  /** Max automatic retries for genuine fast-fail / network errors (default: 1, never infinite). */
-  maxAutoRetries?: number;
-  /** Callback fired when an iframe cleanly finishes loading for the current session. */
+  /** Callback fired when an iframe finishes loading for the current session. */
   onCleanLoad?: (iframe: HTMLIFrameElement) => void;
 }
 
 export interface UseEmbedConnectionResult {
   status: EmbedConnectionStatus;
-  /** The active URL to pass to `<iframe src={activeUrl} />` (may rotate to an alternate mirror on retry). */
+  /** The active URL to pass to `<iframe src={activeUrl} />`. */
   activeUrl: string;
-  /** Strictly unique React key per source + session + attempt so every switch/retry mounts a clean iframe. */
+  /** Strictly unique React key per source + session + mirror so every switch/reload mounts a clean iframe. */
   iframeKey: string;
   /** True while the iframe should be mounted in the DOM. */
   shouldMountIframe: boolean;
-  /** Number of retries attempted for the current source session. */
+  /** Number of manual retries/reloads in the current session. */
   attempt: number;
   /** Human-readable error message when `status === "error"` or `status === "offline"`. */
   errorMessage: string | null;
-  /** True if the network dropped while playback was already active, or recovered after a drop. */
+  /** Non-blocking notice if the browser went offline/online during playback. */
   networkNotice: "offline" | "restored" | null;
-  /** True if a playback-level interruption/stall was detected after the iframe loaded. */
+  /** Non-blocking warning if an embed reported a stream error or stall. */
   playbackWarning: string | null;
   /** True if the browser currently reports a slow connection profile. */
   isSlowNetwork: boolean;
@@ -58,14 +50,12 @@ export interface UseEmbedConnectionResult {
   handleIframeLoad: (e: React.SyntheticEvent<HTMLIFrameElement>) => void;
   /** Attach to `<iframe onError={handleIframeError} />`. */
   handleIframeError: () => void;
-  /** User-initiated clean retry (cycles mirror if alternates exist, resets error state, never reloads page). */
+  /** User-initiated clean retry/reload (cycles mirror if alternates exist, never reloads the page). */
   retry: (options?: { rotateMirror?: boolean }) => void;
   /** Report confirmed live playback activity from a verified postMessage bridge. */
   reportPlaybackActive: () => void;
-  /** Report a confirmed playback failure/stall from a verified postMessage bridge. */
+  /** Show a non-blocking, dismissible recovery prompt without unmounting the player. */
   reportPlaybackWarning: (message: string) => void;
-  /** Report a fatal player error from a verified postMessage bridge (transitions to error UI). */
-  reportFatalError: (message: string) => void;
   /** Dismiss non-blocking network/playback notices. */
   dismissNotices: () => void;
 }
@@ -110,24 +100,21 @@ function isBrowserOnline(): boolean {
   return navigator.onLine !== false;
 }
 
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
-
 /**
- * Bulletproof, race-free connection lifecycle manager for third-party streaming iframes.
+ * Race-free, zero-false-alarm connection lifecycle hook for third-party streaming iframes.
  *
- * Guarantees:
- * 1. Every source switch, episode change, or retry increments a monotonic `sessionId`,
- *    synchronously invalidating all previous timers, AbortControllers, probes, and iframe events.
- * 2. Mounts the real `<iframe>` immediately (no blocking warmup gate) while running a single
- *    abortable reachability check concurrently to detect Chrome's `chrome-error://` error pages.
- * 3. Never prematurely kills a genuinely slow connection — transitions to a non-blocking `"slow"`
- *    state with quick Retry / Next Source controls while keeping the iframe alive.
- * 4. Handles browser offline/online transitions cleanly without corrupting player state or
- *    requiring a page reload.
- * 5. Guarantees complete isolation between sources: a failure on Source A can never poison Source B,
- *    and re-selecting Source A starts completely fresh.
+ * Core guarantees:
+ * 1. Every source switch, episode change, or manual reload increments a monotonic `sessionId`,
+ *    synchronously clearing all timers and giving React a fresh `iframeKey` so stale state
+ *    from one source can NEVER interfere with another source.
+ * 2. Mounts the real `<iframe>` immediately (no blocking warmup gate, no hidden iframes,
+ *    no cross-origin fetch probes that can falsely reject due to ad-blockers/Cloudflare/QUIC).
+ * 3. NEVER unmounts, auto-reloads, or replaces a mounted iframe with "Source Unavailable"
+ *    based on timeouts or background probes — even if a third-party tracker delays `onLoad`,
+ *    the spinner clears automatically so the user can interact with the video immediately,
+ *    with only a small non-blocking bottom pill offering Retry / Next Source if needed.
+ * 4. Shows the full error view ONLY on genuine browser `offline` (before load) or explicit
+ *    `<iframe onError>`.
  */
 export function useEmbedConnection({
   url,
@@ -136,10 +123,8 @@ export function useEmbedConnection({
   enabled = true,
   reloadSignal = 0,
   sourceName = "This source",
-  maxAutoRetries = 1,
   onCleanLoad,
 }: UseEmbedConnectionOptions): UseEmbedConnectionResult {
-  // Build deduplicated ordered mirror list for this source
   const mirrorUrls = useMemo(() => {
     const list: string[] = [];
     if (url) list.push(url);
@@ -151,13 +136,10 @@ export function useEmbedConnection({
     return list;
   }, [url, alternateUrls]);
 
-  // Monotonic session ID: incremented on EVERY source switch, URL change, or retry.
-  // Any async callback or event whose captured `sid !== sessionIdRef.current` is ignored.
   const sessionIdRef = useRef(0);
   const [sessionId, setSessionId] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [mirrorIndex, setMirrorIndex] = useState(0);
-  const [isRetryDelay, setIsRetryDelay] = useState(false);
   const [status, setStatus] = useState<EmbedConnectionStatus>(() =>
     enabled && url ? "connecting" : "idle"
   );
@@ -166,11 +148,8 @@ export function useEmbedConnection({
   const [playbackWarning, setPlaybackWarning] = useState<string | null>(null);
   const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(false);
 
-  // Refs for clean async cancellation and accurate timing
   const statusRef = useRef<EmbedConnectionStatus>(status);
   statusRef.current = status;
-  const attemptRef = useRef(attempt);
-  attemptRef.current = attempt;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const onCleanLoadRef = useRef(onCleanLoad);
@@ -180,39 +159,25 @@ export function useEmbedConnection({
   const mirrorUrlsRef = useRef(mirrorUrls);
   mirrorUrlsRef.current = mirrorUrls;
 
-  const probeAbortRef = useRef<AbortController | null>(null);
-  const probeResultRef = useRef<OriginProbeResult | null>(null);
-  const mountedAtRef = useRef<number>(nowMs());
-  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const timeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const retryDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinnerRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onlineRecoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeUrl = mirrorUrls[mirrorIndex % Math.max(mirrorUrls.length, 1)] || "";
 
-  const clearAllTimersAndProbes = useCallback(() => {
-    if (slowTimerRef.current) {
-      clearTimeout(slowTimerRef.current);
-      slowTimerRef.current = null;
+  const clearTimers = useCallback(() => {
+    if (spinnerRevealTimerRef.current) {
+      clearTimeout(spinnerRevealTimerRef.current);
+      spinnerRevealTimerRef.current = null;
     }
-    if (timeoutTimerRef.current) {
-      clearTimeout(timeoutTimerRef.current);
-      timeoutTimerRef.current = null;
+    if (onlineRecoverTimerRef.current) {
+      clearTimeout(onlineRecoverTimerRef.current);
+      onlineRecoverTimerRef.current = null;
     }
-    if (retryDelayTimerRef.current) {
-      clearTimeout(retryDelayTimerRef.current);
-      retryDelayTimerRef.current = null;
-    }
-    if (probeAbortRef.current) {
-      probeAbortRef.current.abort();
-      probeAbortRef.current = null;
-    }
-    probeResultRef.current = null;
   }, []);
 
-  // Begin a brand-new isolated load session
   const startSession = useCallback(
-    (nextAttempt: number, nextMirrorIndex: number, mode: "connecting" | "retrying" = "connecting") => {
-      clearAllTimersAndProbes();
+    (nextAttempt: number, nextMirrorIndex: number) => {
+      clearTimers();
       const nextSid = sessionIdRef.current + 1;
       sessionIdRef.current = nextSid;
 
@@ -222,7 +187,6 @@ export function useEmbedConnection({
       setSessionId(nextSid);
       setAttempt(nextAttempt);
       setMirrorIndex(nextMirrorIndex);
-      setIsRetryDelay(false);
       setPlaybackWarning(null);
       setNetworkNotice(null);
 
@@ -239,148 +203,64 @@ export function useEmbedConnection({
       }
 
       setErrorMessage(null);
-      setStatus(mode);
-      mountedAtRef.current = nowMs();
+      setStatus("connecting");
 
-      // Lightweight DNS/TCP/TLS hint (non-blocking, zero hidden iframes)
+      // Lightweight DNS + preconnect hint only (zero hidden iframes, zero blocking)
       preconnectEmbedOrigins([targetUrl]);
 
-      // Adaptive thresholds based on network profile
       const slowNet = detectSlowNetwork();
       setIsSlowNetwork(slowNet);
-      const slowThresholdMs = slowNet ? 12000 : 7500;
-      const hardTimeoutMs = slowNet ? 38000 : 24000;
 
-      // Concurrent non-blocking reachability probe for ONLY this active source's origin.
-      // Never blocks mounting the iframe; lets us detect Chrome's chrome-error:// pages accurately.
-      const abortController = new AbortController();
-      probeAbortRef.current = abortController;
-      probeResultRef.current = null;
-
-      void probeOriginReachability(targetUrl, {
-        signal: abortController.signal,
-        timeoutMs: Math.min(slowThresholdMs + 2500, 12000),
-      }).then((res) => {
+      // Safety release for the full-screen loading overlay:
+      // Many embed players render and start video BEFORE window.onload finishes (e.g. a slow
+      // analytics/poster subresource). After 6s (9s on slow connections), dismiss the blocking
+      // spinner into a non-blocking "slow" pill so the iframe underneath is immediately usable
+      // and NEVER falsely killed or replaced with "Source Unavailable".
+      const revealMs = slowNet ? 9000 : 6000;
+      spinnerRevealTimerRef.current = setTimeout(() => {
         if (nextSid !== sessionIdRef.current) return;
-        probeResultRef.current = res;
-
-        // If the probe confirmed a hard network/DNS/TLS failure AND the iframe already
-        // finished loading (meaning Chrome rendered its "Site failed to connect" error page),
-        // rescue the user instead of leaving Chrome's broken error frame visible.
-        if (res === "unreachable" && statusRef.current === "ready") {
-          if (!isBrowserOnline()) {
-            setStatus("offline");
-            setErrorMessage("Your internet connection appears to be offline.");
-          } else if (nextAttempt < maxAutoRetries) {
-            setStatus("retrying");
-            setIsRetryDelay(true);
-            retryDelayTimerRef.current = setTimeout(() => {
-              if (nextSid !== sessionIdRef.current) return;
-              const nextMirror =
-                mirrorUrlsRef.current.length > 1
-                  ? (nextMirrorIndex + 1) % mirrorUrlsRef.current.length
-                  : nextMirrorIndex;
-              startSession(nextAttempt + 1, nextMirror, "retrying");
-            }, 500);
-          } else {
-            setStatus("error");
-            setErrorMessage(
-              `${sourceNameRef.current} couldn't be reached. The provider may be temporarily unavailable or blocked on your network.`
-            );
-          }
-        }
-      });
-
-      // Slow-connection hint: NEVER kills the iframe! Keeps it loading while offering Retry / Switch controls.
-      slowTimerRef.current = setTimeout(() => {
-        if (nextSid !== sessionIdRef.current) return;
-        if (statusRef.current === "connecting" || statusRef.current === "retrying") {
+        if (statusRef.current === "connecting") {
           setStatus("slow");
         }
-      }, slowThresholdMs);
-
-      // Hard timeout: prevents infinite loading spinners if a request truly never resolves.
-      timeoutTimerRef.current = setTimeout(() => {
-        if (nextSid !== sessionIdRef.current) return;
-        if (
-          statusRef.current !== "connecting" &&
-          statusRef.current !== "retrying" &&
-          statusRef.current !== "slow"
-        ) {
-          return;
-        }
-
-        if (!isBrowserOnline()) {
-          setStatus("offline");
-          setErrorMessage("Your internet connection appears to be offline.");
-          return;
-        }
-
-        invalidateOriginWarmup(targetUrl);
-
-        if (nextAttempt < maxAutoRetries) {
-          setStatus("retrying");
-          setIsRetryDelay(true);
-          const nextMirror =
-            mirrorUrlsRef.current.length > 1
-              ? (nextMirrorIndex + 1) % mirrorUrlsRef.current.length
-              : nextMirrorIndex;
-          retryDelayTimerRef.current = setTimeout(() => {
-            if (nextSid !== sessionIdRef.current) return;
-            startSession(nextAttempt + 1, nextMirror, "retrying");
-          }, 400);
-          return;
-        }
-
-        setStatus("error");
-        setErrorMessage(
-          probeResultRef.current === "unreachable"
-            ? `${sourceNameRef.current} failed to connect. The server may be down or blocked.`
-            : `${sourceNameRef.current} took too long to respond. Try retrying or switching to another source.`
-        );
-      }, hardTimeoutMs);
+      }, revealMs);
     },
-    [clearAllTimersAndProbes, maxAutoRetries]
+    [clearTimers]
   );
 
-  // Reset completely whenever sourceKey, primary url, or enabled changes.
-  // Note: `sourceKey` + `url` guarantees every source switch starts from a 100% clean slate.
+  // Clean isolated reset whenever sourceKey, primary url, or enabled changes
   useEffect(() => {
-    startSession(0, 0, "connecting");
+    startSession(0, 0);
     return () => {
-      // Invalidate session & cancel all pending work on unmount or switch
       sessionIdRef.current += 1;
-      clearAllTimersAndProbes();
+      clearTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey, url, enabled]);
 
-  // Respond to external reloadSignal increments WITHOUT poisoning future source switches.
+  // Respond to external reloadSignal increments cleanly without affecting future switches
   const lastReloadSignalRef = useRef(reloadSignal);
   useEffect(() => {
     if (reloadSignal !== lastReloadSignalRef.current) {
       lastReloadSignalRef.current = reloadSignal;
       if (enabled && url) {
-        invalidateOriginWarmup(activeUrl || url);
         const nextMirror =
           mirrorUrls.length > 1 ? (mirrorIndex + 1) % mirrorUrls.length : 0;
-        startSession(0, nextMirror, "connecting");
+        startSession(attempt + 1, nextMirror);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadSignal]);
 
-  // Monitor browser online/offline & network quality changes cleanly
+  // Genuine browser offline/online handling (never tears down an already-loaded iframe)
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const handleOffline = () => {
       const current = statusRef.current;
-      if (current === "ready") {
-        // Don't destroy active buffered playback; show a non-blocking banner instead
+      if (current === "ready" || current === "slow") {
         setNetworkNotice("offline");
-      } else if (current !== "idle") {
-        clearAllTimersAndProbes();
+      } else if (current === "connecting") {
+        clearTimers();
         setStatus("offline");
         setErrorMessage("Your internet connection was interrupted. Waiting to reconnect...");
       }
@@ -390,22 +270,19 @@ export function useEmbedConnection({
       setIsSlowNetwork(detectSlowNetwork());
       const current = statusRef.current;
       if (current === "offline" || current === "error") {
-        // Auto-recover cleanly once the network returns (with brief settle delay)
         const sid = sessionIdRef.current;
-        if (retryDelayTimerRef.current) clearTimeout(retryDelayTimerRef.current);
-        retryDelayTimerRef.current = setTimeout(() => {
+        if (onlineRecoverTimerRef.current) clearTimeout(onlineRecoverTimerRef.current);
+        onlineRecoverTimerRef.current = setTimeout(() => {
           if (sid !== sessionIdRef.current || !enabledRef.current) return;
-          startSession(0, 0, "connecting");
-        }, 450);
-      } else if (current === "ready") {
+          startSession(0, 0);
+        }, 400);
+      } else if (current === "ready" || current === "slow") {
         setNetworkNotice("restored");
       }
     };
 
     const conn = getNetworkConnection();
-    const handleConnChange = () => {
-      setIsSlowNetwork(detectSlowNetwork());
-    };
+    const handleConnChange = () => setIsSlowNetwork(detectSlowNetwork());
 
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
@@ -416,138 +293,32 @@ export function useEmbedConnection({
       window.removeEventListener("online", handleOnline);
       conn?.removeEventListener?.("change", handleConnChange);
     };
-  }, [clearAllTimersAndProbes, startSession]);
+  }, [clearTimers, startSession]);
 
-  // Handle iframe onLoad with stale-session protection and Chrome error-page detection
   const handleIframeLoad = useCallback(
     (e: React.SyntheticEvent<HTMLIFrameElement>) => {
-      const sid = sessionIdRef.current;
-      const iframe = e.currentTarget;
-
       if (!enabledRef.current) return;
-
-      // Clear load-timeout watchdogs since the navigation completed
-      if (slowTimerRef.current) {
-        clearTimeout(slowTimerRef.current);
-        slowTimerRef.current = null;
-      }
-      if (timeoutTimerRef.current) {
-        clearTimeout(timeoutTimerRef.current);
-        timeoutTimerRef.current = null;
+      if (spinnerRevealTimerRef.current) {
+        clearTimeout(spinnerRevealTimerRef.current);
+        spinnerRevealTimerRef.current = null;
       }
 
-      // If browser is offline right now, onLoad fired on Chrome's offline error page
       if (!isBrowserOnline()) {
         setStatus("offline");
         setErrorMessage("Your internet connection appears to be offline.");
         return;
       }
 
-      const elapsed = nowMs() - mountedAtRef.current;
-      const probe = probeResultRef.current;
-
-      // Case 1: Concurrent reachability probe already confirmed the origin is unreachable
-      if (probe === "unreachable") {
-        if (attemptRef.current < maxAutoRetries) {
-          setStatus("retrying");
-          setIsRetryDelay(true);
-          const nextAttempt = attemptRef.current + 1;
-          const nextMirror =
-            mirrorUrlsRef.current.length > 1
-              ? (mirrorIndex + 1) % mirrorUrlsRef.current.length
-              : mirrorIndex;
-          retryDelayTimerRef.current = setTimeout(() => {
-            if (sid !== sessionIdRef.current) return;
-            startSession(nextAttempt, nextMirror, "retrying");
-          }, 450);
-          return;
-        }
-        setStatus("error");
-        setErrorMessage(
-          `${sourceNameRef.current} failed to connect. The provider may be temporarily unavailable or blocked.`
-        );
-        return;
-      }
-
-      // Case 2: Suspiciously fast onLoad (<75ms) on first attempt — classic signature of
-      // instant chrome-error://chromewebdata/ on a cold QUIC/TLS reset.
-      // Verify with an abortable probe before deciding whether to retry once.
-      if (attemptRef.current === 0 && elapsed >= 0 && elapsed < 75) {
-        const targetUrl = activeUrl;
-        const verifyController = new AbortController();
-        probeAbortRef.current?.abort();
-        probeAbortRef.current = verifyController;
-
-        void probeOriginReachability(targetUrl, {
-          signal: verifyController.signal,
-          timeoutMs: 3500,
-        }).then((verifyResult) => {
-          if (sid !== sessionIdRef.current) return;
-          probeResultRef.current = verifyResult;
-
-          if (verifyResult === "aborted") return;
-
-          if (verifyResult === "unreachable") {
-            if (attemptRef.current < maxAutoRetries) {
-              setStatus("retrying");
-              setIsRetryDelay(true);
-              retryDelayTimerRef.current = setTimeout(() => {
-                if (sid !== sessionIdRef.current) return;
-                const nextMirror =
-                  mirrorUrlsRef.current.length > 1
-                    ? (mirrorIndex + 1) % mirrorUrlsRef.current.length
-                    : mirrorIndex;
-                startSession(attemptRef.current + 1, nextMirror, "retrying");
-              }, 450);
-            } else {
-              setStatus("error");
-              setErrorMessage(
-                `${sourceNameRef.current} failed to connect. Try retrying or switching to another source.`
-              );
-            }
-            return;
-          }
-
-          // Origin is reachable but the first frame loaded in <75ms (cold QUIC/connection reset):
-          // perform one clean remount after a brief pause. On attempt >= 1 we always accept onLoad.
-          if (attemptRef.current < maxAutoRetries) {
-            setStatus("retrying");
-            setIsRetryDelay(true);
-            retryDelayTimerRef.current = setTimeout(() => {
-              if (sid !== sessionIdRef.current) return;
-              startSession(attemptRef.current + 1, mirrorIndex, "retrying");
-            }, 250);
-            return;
-          }
-
-          setStatus("ready");
-          setErrorMessage(null);
-          onCleanLoadRef.current?.(iframe);
-        });
-        return;
-      }
-
-      // Normal successful iframe load
       setStatus("ready");
       setErrorMessage(null);
-      onCleanLoadRef.current?.(iframe);
+      onCleanLoadRef.current?.(e.currentTarget);
     },
-    [activeUrl, maxAutoRetries, mirrorIndex, startSession]
+    []
   );
 
-  // Handle explicit iframe onError event
   const handleIframeError = useCallback(() => {
-    const sid = sessionIdRef.current;
     if (!enabledRef.current) return;
-
-    if (slowTimerRef.current) {
-      clearTimeout(slowTimerRef.current);
-      slowTimerRef.current = null;
-    }
-    if (timeoutTimerRef.current) {
-      clearTimeout(timeoutTimerRef.current);
-      timeoutTimerRef.current = null;
-    }
+    clearTimers();
 
     if (!isBrowserOnline()) {
       setStatus("offline");
@@ -555,55 +326,32 @@ export function useEmbedConnection({
       return;
     }
 
-    invalidateOriginWarmup(activeUrl);
-
-    if (attemptRef.current < maxAutoRetries) {
-      setStatus("retrying");
-      setIsRetryDelay(true);
-      const nextAttempt = attemptRef.current + 1;
-      const nextMirror =
-        mirrorUrlsRef.current.length > 1
-          ? (mirrorIndex + 1) % mirrorUrlsRef.current.length
-          : mirrorIndex;
-      retryDelayTimerRef.current = setTimeout(() => {
-        if (sid !== sessionIdRef.current) return;
-        startSession(nextAttempt, nextMirror, "retrying");
-      }, 450);
-      return;
-    }
-
     setStatus("error");
     setErrorMessage(
-      `${sourceNameRef.current} failed to load. Try retrying or switch to another source.`
+      `${sourceNameRef.current} failed to load. Try retrying or switching to another source.`
     );
-  }, [activeUrl, maxAutoRetries, mirrorIndex, startSession]);
+  }, [clearTimers]);
 
-  // Manual retry (resets error & starts fresh; optionally cycles to next mirror URL)
   const retry = useCallback(
     (options?: { rotateMirror?: boolean }) => {
       if (!enabledRef.current || mirrorUrlsRef.current.length === 0) return;
-      invalidateOriginWarmup(activeUrl);
       const shouldRotate = options?.rotateMirror ?? mirrorUrlsRef.current.length > 1;
       const nextMirror =
         shouldRotate && mirrorUrlsRef.current.length > 1
           ? (mirrorIndex + 1) % mirrorUrlsRef.current.length
           : mirrorIndex;
-      startSession(0, nextMirror, "connecting");
+      startSession(attempt + 1, nextMirror);
     },
-    [activeUrl, mirrorIndex, startSession]
+    [attempt, mirrorIndex, startSession]
   );
 
   const reportPlaybackActive = useCallback(() => {
     setPlaybackWarning(null);
     setNetworkNotice(null);
     if (statusRef.current !== "ready") {
-      if (slowTimerRef.current) {
-        clearTimeout(slowTimerRef.current);
-        slowTimerRef.current = null;
-      }
-      if (timeoutTimerRef.current) {
-        clearTimeout(timeoutTimerRef.current);
-        timeoutTimerRef.current = null;
+      if (spinnerRevealTimerRef.current) {
+        clearTimeout(spinnerRevealTimerRef.current);
+        spinnerRevealTimerRef.current = null;
       }
       setStatus("ready");
       setErrorMessage(null);
@@ -614,24 +362,17 @@ export function useEmbedConnection({
     setPlaybackWarning(message);
   }, []);
 
-  const reportFatalError = useCallback(
-    (message: string) => {
-      clearAllTimersAndProbes();
-      setStatus("error");
-      setErrorMessage(message);
-    },
-    [clearAllTimersAndProbes]
-  );
-
   const dismissNotices = useCallback(() => {
     setNetworkNotice(null);
     setPlaybackWarning(null);
+    if (statusRef.current === "slow") {
+      setStatus("ready");
+    }
   }, []);
 
   const shouldMountIframe = Boolean(
     enabled &&
       activeUrl &&
-      !isRetryDelay &&
       status !== "idle" &&
       status !== "offline" &&
       status !== "error"
@@ -654,7 +395,6 @@ export function useEmbedConnection({
     retry,
     reportPlaybackActive,
     reportPlaybackWarning,
-    reportFatalError,
     dismissNotices,
   };
 }

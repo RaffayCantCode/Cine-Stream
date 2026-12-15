@@ -220,7 +220,6 @@ export function AnimePlayer({
 
   const isAnimePlaySource = currentSource.provider === "animeplay";
   const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource);
-  const [isMegaHealing, setIsMegaHealing] = useState(false);
 
   // Reset Click-to-Play lock ONLY when switching to/from animeplay or changing anime/episode
   const unlockIdentity = `${animeId}:${episode}:${currentSource.provider}`;
@@ -271,7 +270,6 @@ export function AnimePlayer({
   const sourcesMenuRef = useRef<HTMLDivElement>(null);
   const autoPlayTriggeredRef = useRef(false);
   const streamProbeRef = useRef({ hasDuration: false, hasProgress: false });
-  const megaHealCountRef = useRef(0);
 
   const sourceKey = `anime:${animeId}:${episode}:${currentSource.provider}:${switchNonce}`;
   const connection = useEmbedConnection({
@@ -281,15 +279,12 @@ export function AnimePlayer({
     enabled: Boolean(primaryUrl) && (!isAnimePlaySource || isClickUnlocked),
     reloadSignal: forceReloadCount,
     sourceName: currentSource.name,
-    maxAutoRetries: 1,
   });
 
-  // Reset per-source heal tracking when source or episode changes
+  // Reset per-source playback tracking when source or episode changes
   useEffect(() => {
     autoPlayTriggeredRef.current = false;
     streamProbeRef.current = { hasDuration: false, hasProgress: false };
-    megaHealCountRef.current = 0;
-    setIsMegaHealing(false);
   }, [sourceKey, primaryUrl]);
 
   // Scroll player into view on episode change
@@ -299,9 +294,7 @@ export function AnimePlayer({
     }
   }, [episode]);
 
-  // ── Source 1 (MegaPlay) non-destructive manifest health probe ───────────
-  // Rotates MegaPlay CDN mirror ONLY if duration stays 0 past generous grace period
-  // (12s normal / 20s slow). Never interrupts a loaded stream (duration > 0).
+  // Passive MegaPlay bridge poll (never auto-reloads or kills a running/loading stream)
   useEffect(() => {
     if (
       !isAnimePlaySource ||
@@ -320,39 +313,14 @@ export function AnimePlayer({
       } catch {}
     };
     ping();
-    const pingTimer = setInterval(ping, 1000);
-
-    const graceMs = connection.isSlowNetwork ? 20000 : 12000;
-    const deadTimer = setTimeout(() => {
-      if (streamProbeRef.current.hasDuration) {
-        setIsMegaHealing(false);
-        return;
-      }
-      if (megaHealCountRef.current < 2) {
-        megaHealCountRef.current += 1;
-        setIsMegaHealing(true);
-        connection.retry({ rotateMirror: true });
-      } else {
-        setIsMegaHealing(false);
-        connection.reportPlaybackWarning(
-          "Stream didn't start automatically. Try reloading or switching sources."
-        );
-      }
-    }, graceMs);
+    const pingTimer = setInterval(ping, 1500);
+    const stopTimer = setTimeout(() => clearInterval(pingTimer), 20000);
 
     return () => {
       clearInterval(pingTimer);
-      clearTimeout(deadTimer);
+      clearTimeout(stopTimer);
     };
-  }, [
-    isAnimePlaySource,
-    isClickUnlocked,
-    connection.status,
-    connection.iframeKey,
-    connection.isSlowNetwork,
-    connection.retry,
-    connection.reportPlaybackWarning,
-  ]);
+  }, [isAnimePlaySource, isClickUnlocked, connection.status, connection.iframeKey]);
 
   // Verified postMessage listener — strictly validates event.source === active iframe
   useEffect(() => {
@@ -382,7 +350,6 @@ export function AnimePlayer({
         const t = Number(data.time) || 0;
         if (dur > 0) {
           streamProbeRef.current.hasDuration = true;
-          setIsMegaHealing(false);
           connection.reportPlaybackActive();
         }
         if (dur > 0 && t >= 1.5) {
@@ -425,8 +392,8 @@ export function AnimePlayer({
       }
 
       if (data.event === "error") {
-        connection.reportFatalError(
-          `${currentSource.name} reported a playback error. Try retrying or switching sources.`
+        connection.reportPlaybackWarning(
+          `${currentSource.name} reported a playback error. Try reloading or switching sources.`
         );
       }
 
@@ -483,7 +450,6 @@ export function AnimePlayer({
     currentSource.name,
     connection.reportPlaybackActive,
     connection.reportPlaybackWarning,
-    connection.reportFatalError,
   ]);
 
   // Only send seek/play postMessages for VidLink — others don't support it
@@ -531,8 +497,6 @@ export function AnimePlayer({
   }, [providers, currentSource.provider, handleSourceChange]);
 
   const retrySource = useCallback(() => {
-    setIsMegaHealing(false);
-    megaHealCountRef.current = 0;
     if (isAnimePlaySource && !isClickUnlocked) {
       setIsClickUnlocked(true);
       return;
@@ -579,11 +543,7 @@ export function AnimePlayer({
     };
   }, [showSources]);
 
-  const isLoading =
-    connection.status === "connecting" ||
-    connection.status === "retrying" ||
-    connection.status === "slow" ||
-    isMegaHealing;
+  const isLoading = connection.status === "connecting" || connection.status === "slow";
   const isError = connection.status === "error" || connection.status === "offline";
   const needsClickUnlock = isAnimePlaySource && !isClickUnlocked;
 
@@ -879,26 +839,20 @@ export function AnimePlayer({
               />
             ) : null}
 
-            {(connection.status === "connecting" ||
-              connection.status === "retrying" ||
-              isMegaHealing) && (
+            {connection.status === "connecting" && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
                 <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
-                  {isMegaHealing
-                    ? "Switching stream mirror..."
-                    : connection.status === "retrying" || connection.attempt > 0
-                    ? "Reconnecting to stream..."
-                    : "Connecting to stream..."}
+                  Connecting to stream...
                 </span>
               </div>
             )}
 
-            {connection.status === "slow" && !isMegaHealing && (
+            {connection.status === "slow" && (
               <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-2xl max-w-[calc(100%-1.5rem)]">
                 <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
                 <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
-                  Slow connection — still loading...
+                  Still loading...
                 </span>
                 <button
                   type="button"
@@ -916,6 +870,14 @@ export function AnimePlayer({
                     <SkipForward className="w-3 h-3" /> Next
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={connection.dismissNotices}
+                  aria-label="Dismiss"
+                  className="p-1 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </>

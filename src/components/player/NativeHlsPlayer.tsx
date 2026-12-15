@@ -240,8 +240,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   const lastEmbedTimeRef = useRef(0);
   const embedDurationRef = useRef(0);
   const megaProbeRef = useRef({ hasDuration: false, hasProgress: false, receivedReply: false });
-  const megaHealCountRef = useRef(0);
-  const [isMegaHealing, setIsMegaHealing] = useState(false);
 
   const handleCleanIframeLoad = useCallback(
     (iframe: HTMLIFrameElement) => {
@@ -291,7 +289,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     [mediaType, onEnded, clearFullscreenSyncTimers]
   );
 
-  // Shared, race-free iframe connection lifecycle hook
+  // Shared, race-free iframe connection lifecycle hook (zero false-alarm disconnects)
   const connection = useEmbedConnection({
     url: effectivePrimaryUrl,
     alternateUrls: effectiveAlternates,
@@ -299,7 +297,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     enabled: useIframeFallback && Boolean(effectivePrimaryUrl) && (!isAnimePlaySource || isClickUnlocked),
     reloadSignal: reloadKey,
     sourceName: sourceName || "This source",
-    maxAutoRetries: 1,
     onCleanLoad: handleCleanIframeLoad,
   });
 
@@ -309,16 +306,10 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     lastEmbedTimeRef.current = 0;
     embedDurationRef.current = 0;
     megaProbeRef.current = { hasDuration: false, hasProgress: false, receivedReply: false };
-    megaHealCountRef.current = 0;
-    setIsMegaHealing(false);
     clearFullscreenSyncTimers();
   }, [sourceIdentity, effectivePrimaryUrl, clearFullscreenSyncTimers]);
 
-  // ── Source 1 (MegaPlay) non-destructive manifest health probe ─────────
-  // MegaPlay occasionally boots with JW Player Error 232011 (duration === 0) even
-  // though the iframe HTML loaded. We poll { cmd: "GET_TIME" } and ONLY rotate
-  // mirrors if duration stays 0 past a generous grace period (12s normal / 20s slow).
-  // We NEVER kill a loaded stream (duration > 0) just because the user is paused or buffering.
+  // Passive MegaPlay bridge listener (never auto-reloads or kills a running/loading stream)
   useEffect(() => {
     if (
       !useIframeFallback ||
@@ -338,31 +329,16 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       } catch {}
     };
     ping();
-    const pingTimer = setInterval(ping, 1000);
+    const pingTimer = setInterval(ping, 1500);
 
-    const graceMs = connection.isSlowNetwork ? 20000 : 12000;
-    const deadManifestTimer = setTimeout(() => {
-      if (megaProbeRef.current.hasDuration) {
-        setIsMegaHealing(false);
-        return;
-      }
-
-      // Only silently auto-rotate mirror up to 2 times; beyond that, show a non-blocking prompt
-      if (megaHealCountRef.current < 2) {
-        megaHealCountRef.current += 1;
-        setIsMegaHealing(true);
-        connection.retry({ rotateMirror: true });
-      } else {
-        setIsMegaHealing(false);
-        connection.reportPlaybackWarning(
-          "Stream didn't start automatically. Try reloading or switching sources."
-        );
-      }
-    }, graceMs);
+    // Only stop polling after 20s; never auto-reload behind the user's back
+    const stopTimer = setTimeout(() => {
+      clearInterval(pingTimer);
+    }, 20000);
 
     return () => {
       clearInterval(pingTimer);
-      clearTimeout(deadManifestTimer);
+      clearTimeout(stopTimer);
     };
   }, [
     useIframeFallback,
@@ -370,9 +346,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     isClickUnlocked,
     connection.status,
     connection.iframeKey,
-    connection.isSlowNetwork,
-    connection.retry,
-    connection.reportPlaybackWarning,
   ]);
 
   const handleClickUnlock = useCallback((e?: React.SyntheticEvent) => {
@@ -680,7 +653,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         if (dur > 0) {
           megaProbeRef.current.hasDuration = true;
           embedDurationRef.current = dur;
-          setIsMegaHealing(false);
           connection.reportPlaybackActive();
         }
         if (dur > 0 && t >= 1.5) {
@@ -809,10 +781,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       );
     }
 
-    const showLoadingOverlay =
-      connection.status === "connecting" ||
-      connection.status === "retrying" ||
-      isMegaHealing;
+    const showLoadingOverlay = connection.status === "connecting";
 
     return (
       <div
@@ -907,26 +876,22 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               />
             ) : null}
 
-            {/* Primary Connecting / Reconnecting Overlay */}
+            {/* Primary Connecting Overlay */}
             {showLoadingOverlay && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
                 <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
-                  {isMegaHealing
-                    ? "Switching stream mirror..."
-                    : connection.status === "retrying" || connection.attempt > 0
-                    ? "Reconnecting to stream..."
-                    : "Connecting to stream..."}
+                  Connecting to stream...
                 </span>
               </div>
             )}
 
-            {/* Slow-Connection Non-Blocking Bar: Keeps the iframe alive while giving instant escape hatches */}
-            {connection.status === "slow" && !isMegaHealing && (
+            {/* Slow-Connection Non-Blocking Pill: Keeps the iframe live and dismissible */}
+            {connection.status === "slow" && (
               <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.9)] max-w-[calc(100%-2rem)]">
                 <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
                 <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
-                  Slow connection — still loading...
+                  Still loading...
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -945,6 +910,14 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                       <SkipForward className="w-3 h-3" /> Next
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={connection.dismissNotices}
+                    aria-label="Dismiss loading hint"
+                    className="p-1 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}
