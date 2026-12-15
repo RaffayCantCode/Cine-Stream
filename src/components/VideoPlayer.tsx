@@ -2,17 +2,34 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { AlertCircle, Check, Cloud, Server, Maximize2, Minimize2, ChevronDown, RotateCcw, Loader2, SkipForward, X } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Cloud,
+  Server,
+  Maximize2,
+  Minimize2,
+  ChevronDown,
+  RotateCcw,
+  Loader2,
+  SkipForward,
+  X,
+  WifiOff,
+  Wifi,
+  AlertTriangle,
+} from "lucide-react";
 import { StreamingSource, getStreamingSources } from "@/lib/streaming-fetch";
-import { fetchSourceConfig, SOURCE_TAG_LABELS, TAG_STYLES, type SourceTag } from "@/lib/streaming-config";
+import {
+  fetchSourceConfig,
+  SOURCE_TAG_LABELS,
+  TAG_STYLES,
+  type SourceTag,
+} from "@/lib/streaming-config";
 import {
   MOVIE_TV_EMBED_ORIGINS,
-  invalidateOriginWarmup,
-  isOriginWarmed,
   preconnectEmbedOrigins,
-  prewarmEmbedOrigins,
-  warmEmbedOrigin,
 } from "@/lib/embed-warmup";
+import { useEmbedConnection } from "@/hooks/useEmbedConnection";
 
 interface VideoPlayerProps {
   type: "movie" | "tv";
@@ -30,37 +47,34 @@ interface VideoPlayerProps {
   onToggleTheater?: () => void;
 }
 
-const SOURCE_STYLES: Record<string, { bg: string; badge: string }> = {
-  vidlove:     { bg: "bg-rose-600",  badge: "bg-rose-500/20 text-rose-300" },
-  vidcore:     { bg: "bg-indigo-600", badge: "bg-indigo-500/20 text-indigo-300" },
-  videasy:     { bg: "bg-indigo-600", badge: "bg-indigo-500/20 text-indigo-300" },
-  embedmaster: { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
-  vidlink:     { bg: "bg-violet-600", badge: "bg-violet-500/20 text-violet-300" },
-  bingr:       { bg: "bg-amber-600", badge: "bg-amber-500/20 text-amber-300" },
-  vidbolt:     { bg: "bg-teal-600",  badge: "bg-teal-500/20 text-teal-300" },
-  autoembed:   { bg: "bg-rose-600",  badge: "bg-rose-500/20 text-rose-300" },
-  vidnest:     { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
-  vidy:        { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
-  vidsrc:      { bg: "bg-blue-600",  badge: "bg-blue-500/20 text-blue-300" },
-  vidrift:     { bg: "bg-fuchsia-600", badge: "bg-fuchsia-500/20 text-fuchsia-300" },
-  "123embed":  { bg: "bg-emerald-600", badge: "bg-emerald-500/20 text-emerald-300" },
-};
-
 const QUALITY_STYLES: Record<StreamingSource["quality"], string> = {
-  Best:   "bg-emerald-400/15 text-emerald-300 border-emerald-300/25",
+  Best: "bg-emerald-400/15 text-emerald-300 border-emerald-300/25",
   Stable: "bg-violet-400/15 text-violet-300 border-violet-300/25",
-  Good:   "bg-cyan-400/15 text-cyan-300 border-cyan-300/25",
-  Ok:     "bg-amber-400/15 text-amber-300 border-amber-300/25",
+  Good: "bg-cyan-400/15 text-cyan-300 border-cyan-300/25",
+  Ok: "bg-amber-400/15 text-amber-300 border-amber-300/25",
   Backup: "bg-zinc-400/15 text-zinc-300 border-zinc-300/25",
 };
 
-const DEFAULT_TIMEOUT = 12000;
-
 // Per-media source key: each movie/show remembers its own preferred source independently per user
-const getSourcePrefKey = (type: string, id: number, userId: string) => `sv_src_${userId}_${type}_${id}`;
+const getSourcePrefKey = (type: string, id: number, userId: string) =>
+  `sv_src_${userId}_${type}_${id}`;
 
-export function VideoPlayer({ type, id, season, episode, title, startProgress, onProgress, onEpisodeChange, onVideoEnd, forcedSource, forceReloadCount, isTheaterMode, onToggleTheater }: VideoPlayerProps) {
-  const { data: session, status } = useSession();
+export function VideoPlayer({
+  type,
+  id,
+  season,
+  episode,
+  title,
+  startProgress,
+  onProgress,
+  onEpisodeChange,
+  onVideoEnd,
+  forcedSource,
+  forceReloadCount = 0,
+  isTheaterMode,
+  onToggleTheater,
+}: VideoPlayerProps) {
+  const { data: session, status: sessionStatus } = useSession();
   const userId = session?.user?.id || "guest";
   const initialProgressRef = useRef(startProgress);
   const [sourceConfig, setSourceConfig] = useState<{ key: string; tag: SourceTag }[] | null>(null);
@@ -70,7 +84,9 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
     fetchSourceConfig().then((cfg) => {
       if (active) setSourceConfig(cfg.movie);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   const sources = useMemo(() => {
@@ -81,7 +97,10 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
     const byType = new Map(base.map((s) => [s.type, s]));
     const ordered: StreamingSource[] = [];
     sourceConfig.forEach((entry) => {
-      const key = entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr" ? "vidbolt" : entry.key;
+      const key =
+        entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr"
+          ? "vidbolt"
+          : entry.key;
       const src = byType.get(key);
       if (src && !ordered.some((o) => o.type === src.type)) {
         ordered.push({ ...src, tag: entry.tag });
@@ -91,67 +110,112 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
       if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
 
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx > 0) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.unshift(vidy);
-    }
     const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx !== -1 && emIdx !== 1) {
+    if (emIdx > 0) {
       const [em] = ordered.splice(emIdx, 1);
-      ordered.splice(1, 0, em);
+      ordered.unshift(em);
     }
     const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 2) {
+    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
       const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(2, 0, bolt);
+      ordered.splice(1, 0, bolt);
+    }
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 2) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.splice(2, 0, vidy);
     }
 
     return ordered.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
   }, [type, id, season, episode, sourceConfig]);
+
   const sourcePrefKey = getSourcePrefKey(type, id, userId);
   const globalPrefKey = `sv_src_global_${userId}_${type}`;
 
-  const [currentSource, setCurrentSource] = useState<StreamingSource>(() => {
-    if (type === "tv") {
+  // Track selected provider type (string) rather than object reference so async
+  // sourceConfig arrival NEVER triggers a spurious iframe reload or infinite spinner.
+  const [selectedType, setSelectedType] = useState<string>(() => {
+    if (forcedSource) {
+      const match = sources.find((s) => s.type === forcedSource || s.name === forcedSource);
+      if (match) return match.type;
+    }
+    if (type === "tv" && typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
         if (saved && !forcedSource) {
-          const found = sources.find((s: StreamingSource) => s.type === saved) ||
-                        sources.find((s: StreamingSource) => s.name === saved);
-          if (found) return found;
+          const found = sources.find((s) => s.type === saved || s.name === saved);
+          if (found) return found.type;
         }
       } catch {}
     }
-    return sources[0];
+    return sources[0]?.type || "embedmaster";
   });
-  const [isSourceLoaded, setIsSourceLoaded] = useState(false);
+  const [switchNonce, setSwitchNonce] = useState(0);
+  const userPickedRef = useRef(false);
+  const loadedPrefKeyRef = useRef<string | null>(null);
 
+  // Reset userPickedRef when navigating to a different movie/show
   useEffect(() => {
-    if (status === "loading" || isSourceLoaded) return;
+    userPickedRef.current = false;
+    loadedPrefKeyRef.current = null;
+  }, [type, id]);
+
+  // Restore saved TV preference once session resolves (unless user already picked a source)
+  useEffect(() => {
+    if (sessionStatus === "loading" || userPickedRef.current || forcedSource) return;
+    if (loadedPrefKeyRef.current === sourcePrefKey) return;
+    loadedPrefKeyRef.current = sourcePrefKey;
+
     if (type === "tv") {
       try {
         const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
-        if (saved && !forcedSource) {
-          const found = sources.find(s => s.type === saved) ||
-                        sources.find(s => s.name === saved);
-          if (found) setCurrentSource(found);
+        if (saved) {
+          const found = sources.find((s) => s.type === saved || s.name === saved);
+          if (found) setSelectedType(found.type);
         }
       } catch {}
     }
-    setIsSourceLoaded(true);
-  }, [status, sourcePrefKey, globalPrefKey, sources, isSourceLoaded, forcedSource, type]);
+  }, [sessionStatus, sourcePrefKey, globalPrefKey, sources, forcedSource, type]);
 
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Apply forcedSource prop when explicitly passed
+  useEffect(() => {
+    if (!forcedSource) return;
+    const found = sources.find((s) => s.type === forcedSource || s.name === forcedSource);
+    if (found) {
+      setSelectedType(found.type);
+    }
+  }, [forcedSource, sources]);
+
+  const currentSource = useMemo(() => {
+    return sources.find((s) => s.type === selectedType) || sources[0];
+  }, [sources, selectedType]);
+
   const [showSources, setShowSources] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
-  const [isOriginReady, setIsOriginReady] = useState(false);
-  const [autoRetryCount, setAutoRetryCount] = useState(0);
-  const iframeMountedAtRef = useRef<number>(0);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sourcesMenuRef = useRef<HTMLDivElement>(null);
+
+  // Lightweight DNS + preconnect hints only (zero hidden iframes, zero bandwidth flood)
+  useEffect(() => {
+    preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+  }, []);
+
+  // Shared race-free iframe connection lifecycle
+  const sourceKey = `${type}:${id}:${season ?? 0}:${episode ?? 0}:${currentSource?.type ?? "none"}:${switchNonce}`;
+  const connection = useEmbedConnection({
+    url: currentSource?.url,
+    sourceKey,
+    enabled: Boolean(currentSource?.url),
+    reloadSignal: forceReloadCount,
+    sourceName: currentSource?.name || "This source",
+    maxAutoRetries: 1,
+  });
+
+  const isLoading =
+    connection.status === "connecting" ||
+    connection.status === "retrying" ||
+    connection.status === "slow";
+  const isError = connection.status === "error" || connection.status === "offline";
 
   useEffect(() => {
     if (!showSources) return;
@@ -171,129 +235,91 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
     };
   }, [showSources]);
 
+  const handleSourceChange = useCallback(
+    (source: StreamingSource) => {
+      userPickedRef.current = true;
+      setSelectedType(source.type);
+      setSwitchNonce((n) => n + 1);
+      setShowSources(false);
+      if (type === "tv") {
+        try {
+          localStorage.setItem(sourcePrefKey, source.type);
+          localStorage.setItem(globalPrefKey, source.type);
+        } catch {}
+      }
+    },
+    [type, sourcePrefKey, globalPrefKey]
+  );
+
   // Manual fallback: switch to the next source in the list (user initiated)
   const switchToNext = useCallback(() => {
+    if (sources.length <= 1) return;
     const currentIndex = sources.findIndex((s) => s.type === currentSource?.type);
     const nextIndex = (currentIndex + 1) % sources.length;
-    if (nextIndex === currentIndex) {
-      setError("All sources failed to load.");
-      setIsLoading(false);
-      return;
-    }
     const nextSource = sources[nextIndex];
-    setCurrentSource(nextSource);
-    setError(null);
-    setIsLoading(true);
-    setRetryCount(0);
-    if (type === "tv") {
-      try {
-        localStorage.setItem(sourcePrefKey, nextSource.type);
-        localStorage.setItem(globalPrefKey, nextSource.type);
-      } catch {}
+    if (nextSource) {
+      handleSourceChange(nextSource);
     }
-  }, [sources, currentSource, sourcePrefKey, globalPrefKey, type]);
-
-
-  // Sources are all shown always — if an embed fails the user sees the error and can pick another
-
-  // Preconnect & pre-warm all embed provider domains so iframe DNS + TCP + TLS starts early
-  useEffect(() => {
-    preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
-    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
-  }, []);
-
-  // Ensure the active source origin is warmed in Chromium's cross-site iframe partition
-  // before mounting the iframe, preventing cold ERR_CONNECTION_RESET / ERR_QUIC_PROTOCOL_ERROR.
-  useEffect(() => {
-    setAutoRetryCount(0);
-  }, [currentSource?.url, retryCount]);
-
-  useEffect(() => {
-    const url = currentSource?.url;
-    if (!url) {
-      setIsOriginReady(true);
-      return;
-    }
-    const forceWarm = retryCount > 0 || autoRetryCount > 0;
-    if (!forceWarm && isOriginWarmed(url)) {
-      setIsOriginReady(true);
-      return;
-    }
-    let cancelled = false;
-    setIsOriginReady(false);
-    warmEmbedOrigin(url, { force: forceWarm }).then(() => {
-      if (!cancelled) setIsOriginReady(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentSource?.url, retryCount, autoRetryCount]);
-
-  // Automatic silent self-healing if iframe hangs without firing onLoad within 7.5s
-  useEffect(() => {
-    const url = currentSource?.url;
-    if (!url || !isOriginReady || error) return;
-    iframeMountedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (!isLoading || autoRetryCount >= 2) return;
-
-    const timer = setTimeout(() => {
-      invalidateOriginWarmup(url);
-      setIsOriginReady(false);
-      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
-    }, 7500);
-    return () => clearTimeout(timer);
-  }, [currentSource?.url, isOriginReady, error, isLoading, autoRetryCount]);
+  }, [sources, currentSource, handleSourceChange]);
 
   const autoPlayTriggeredRef = useRef(false);
-
   useEffect(() => {
     autoPlayTriggeredRef.current = false;
-  }, [season, episode]);
+  }, [season, episode, currentSource?.type]);
 
   const isLoadingRef = useRef(isLoading);
-  useEffect(() => {
-    isLoadingRef.current = isLoading;
-  }, [isLoading]);
+  isLoadingRef.current = isLoading;
 
-  // Listen to postMessage for progress updates (e.g., from VidLink)
+  // Listen to verified postMessage events from ONLY the currently mounted iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!event.data) return;
-      if (isLoadingRef.current) return; // Ignore messages from the old page while the new page is loading
-      
-      // Handle EmbedMaster ended events
+      const currentWin = iframeRef.current?.contentWindow;
+      if (!currentWin || event.source !== currentWin) return;
+      if (isLoadingRef.current) return;
+
       let parsedMsg = event.data;
       if (typeof parsedMsg === "string") {
         try {
           parsedMsg = JSON.parse(parsedMsg);
-        } catch {}
-      }
-      if (parsedMsg && parsedMsg.source === "embedmaster_player" && parsedMsg.event === "ended") {
-        if (onVideoEnd && !autoPlayTriggeredRef.current) {
-          autoPlayTriggeredRef.current = true;
-          onVideoEnd();
+        } catch {
+          return;
         }
-        return;
+      }
+      if (!parsedMsg || typeof parsedMsg !== "object") return;
+
+      if (parsedMsg.source === "embedmaster_player") {
+        if (parsedMsg.event === "play" || parsedMsg.event === "time") {
+          connection.reportPlaybackActive();
+        }
+        if (parsedMsg.event === "error") {
+          connection.reportPlaybackWarning(
+            `${currentSource?.name || "This source"} encountered a playback interruption.`
+          );
+          return;
+        }
+        if (parsedMsg.event === "ended") {
+          if (onVideoEnd && !autoPlayTriggeredRef.current) {
+            autoPlayTriggeredRef.current = true;
+            onVideoEnd();
+          }
+          return;
+        }
       }
 
-      // Handle generic ended/next events
-      if (event.data.type === 'video.ended' || event.data.type === 'video.next') {
-        if (onProgress && (event.data.type as any) === 'video.ended') onProgress(999999); // max out progress
+      if (parsedMsg.type === "video.ended" || parsedMsg.type === "video.next") {
+        if (onProgress && parsedMsg.type === "video.ended") onProgress(999999);
         if (onVideoEnd && !autoPlayTriggeredRef.current) {
           autoPlayTriggeredRef.current = true;
           onVideoEnd();
         }
       }
-      
-      // VidLink emits 'video.progress'
-      if (event.data.type === 'video.progress' && event.data.data) {
-        const { time, duration } = event.data.data;
-        const evSeason = event.data.data.season || event.data.meta?.season;
-        const evEpisode = event.data.data.episode || event.data.meta?.episode;
-        
-        // If the iframe player changed episodes internally, we should ideally notify the parent.
-        // For now, if we detect internal episode change, we just use those for saving progress, 
-        // but the parent URL might still be out of sync unless we emit an event.
+
+      if (parsedMsg.type === "video.progress" && parsedMsg.data) {
+        const { time, duration } = parsedMsg.data;
+        const evSeason = parsedMsg.data.season || parsedMsg.meta?.season;
+        const evEpisode = parsedMsg.data.episode || parsedMsg.meta?.episode;
+
         const actualSeason = evSeason || season || 0;
         const actualEpisode = evEpisode || episode || 0;
 
@@ -301,10 +327,11 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
           if (onEpisodeChange) onEpisodeChange(actualSeason, actualEpisode);
         }
 
-        if (typeof time === 'number') {
+        if (typeof time === "number") {
+          connection.reportPlaybackActive();
           if (onProgress) onProgress(time);
 
-          if (typeof duration === 'number' && duration > 0 && time >= duration - 2) {
+          if (typeof duration === "number" && duration > 0 && time >= duration - 2) {
             if (onVideoEnd && !autoPlayTriggeredRef.current) {
               autoPlayTriggeredRef.current = true;
               onVideoEnd();
@@ -314,75 +341,30 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
       }
     };
 
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [id, type, season, episode, onProgress, onEpisodeChange, onVideoEnd]);
-
-  useEffect(() => {
-    setCurrentSource(prev => {
-      let targetType = forcedSource || prev?.type;
-      if (type === "tv") {
-        try {
-          const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
-          if (!forcedSource && saved) targetType = saved;
-        } catch {}
-      }
-      return sources.find(s => s.type === targetType) ||
-             sources.find(s => s.name === targetType) ||
-             sources[0];
-    });
-    setError(null);
-    setIsLoading(true);
-  }, [sources, sourcePrefKey, globalPrefKey, forcedSource, type]);
-
-  const prevForceReloadRef = useRef(forceReloadCount);
-  useEffect(() => {
-    if (forceReloadCount !== prevForceReloadRef.current) {
-      prevForceReloadRef.current = forceReloadCount;
-      setRetryCount(prev => prev + 1);
-    }
-  }, [forceReloadCount]);
-
-  const handleSourceChange = (source: StreamingSource) => {
-    setCurrentSource(source);
-    setError(null);
-    setIsLoading(true);
-    setShowSources(false);
-    setRetryCount(0);
-    if (type === "tv") {
-      try {
-        localStorage.setItem(sourcePrefKey, source.type);
-        localStorage.setItem(globalPrefKey, source.type);
-      } catch {}
-    }
-  };
-
-  const handleIframeError = useCallback(() => {
-    setIsLoading(false);
-    setError(`${currentSource.name} failed to load.`);
-  }, [currentSource]);
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [
+    id,
+    type,
+    season,
+    episode,
+    onProgress,
+    onEpisodeChange,
+    onVideoEnd,
+    currentSource?.name,
+    connection.reportPlaybackActive,
+    connection.reportPlaybackWarning,
+  ]);
 
   useEffect(() => {
     const frame = iframeRef.current;
     if (!frame) return;
     frame.setAttribute(
       "allow",
-      "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+      "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
     );
     frame.setAttribute("allowfullscreen", "true");
-  }, [currentSource.url]);
-
-  const requestFullscreen = async () => {
-    const el = playerContainerRef.current;
-    if (!el) return;
-    try {
-      if (el.requestFullscreen) await el.requestFullscreen();
-      else if ((el as any).webkitRequestFullscreen) await (el as any).webkitRequestFullscreen();
-    } catch {
-      try { if (iframeRef.current?.requestFullscreen) await iframeRef.current.requestFullscreen(); }
-      catch { setError("Fullscreen was blocked."); }
-    }
-  };
+  }, [connection.iframeKey]);
 
   useEffect(() => {
     if (!onToggleTheater) return;
@@ -417,7 +399,9 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
                 : "bg-white/[0.08] hover:bg-white/15 text-white/95 border border-white/10"
             }`}
           >
-            <Cloud className={`w-3.5 h-3.5 shrink-0 ${showSources ? "text-black" : "text-emerald-400"}`} />
+            <Cloud
+              className={`w-3.5 h-3.5 shrink-0 ${showSources ? "text-black" : "text-emerald-400"}`}
+            />
             <span>{currentSource?.name || "Sources"}</span>
             {currentSource?.tag ? (
               <span
@@ -440,7 +424,11 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
                 {currentSource.quality}
               </span>
             ) : null}
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${showSources ? "rotate-180 text-black/70" : "text-white/60"}`} />
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                showSources ? "rotate-180 text-black/70" : "text-white/60"
+              }`}
+            />
           </button>
 
           {sources.length > 1 && (
@@ -460,7 +448,9 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
               <div className="flex items-center justify-between pb-2 border-b border-white/10">
                 <div className="flex items-center gap-2">
                   <Server className="w-3.5 h-3.5 text-primary" />
-                  <h4 className="text-xs font-extrabold text-white tracking-wide">Stream Sources</h4>
+                  <h4 className="text-xs font-extrabold text-white tracking-wide">
+                    Stream Sources
+                  </h4>
                 </div>
                 <button
                   type="button"
@@ -509,7 +499,7 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
                         >
                           {tagLabel}
                         </span>
-                        {isActive && !isLoading && !error && (
+                        {isActive && !isLoading && !isError && (
                           <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                         )}
                         {isActive && isLoading && (
@@ -537,19 +527,17 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
               }`}
               title="Toggle Theater Mode [T]"
             >
-              {isTheaterMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              {isTheaterMode ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
               <span>{isTheaterMode ? "Standard" : "Theater"}</span>
             </button>
           )}
           <button
             type="button"
-            onClick={() => {
-              if (currentSource?.url) invalidateOriginWarmup(currentSource.url);
-              setError(null);
-              setIsLoading(true);
-              setIsOriginReady(false);
-              setRetryCount(c => c + 1);
-            }}
+            onClick={() => connection.retry()}
             className="flex items-center gap-1.5 h-9 px-3.5 bg-white/[0.08] hover:bg-white/15 border border-white/10 text-white/90 hover:text-white rounded-full text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95"
             title="Reload Video Source"
           >
@@ -559,91 +547,161 @@ export function VideoPlayer({ type, id, season, episode, title, startProgress, o
         </div>
       </div>
 
+      {/* Non-blocking mid-playback network / stream recovery bar */}
+      {(connection.networkNotice || connection.playbackWarning) &&
+        connection.status === "ready" && (
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs font-semibold shadow-lg">
+            <div className="flex items-center gap-2 min-w-0">
+              {connection.networkNotice === "offline" ? (
+                <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : connection.networkNotice === "restored" ? (
+                <Wifi className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              )}
+              <span className="truncate">
+                {connection.networkNotice === "offline"
+                  ? "Connection lost — waiting to reconnect."
+                  : connection.networkNotice === "restored"
+                  ? "Connection restored. Reload source if playback stalled."
+                  : connection.playbackWarning}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => connection.retry()}
+                className="px-3 py-1.5 bg-amber-500/25 hover:bg-amber-500/40 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reload
+              </button>
+              {sources.length > 1 && (
+                <button
+                  type="button"
+                  onClick={switchToNext}
+                  className="px-3 py-1.5 bg-[#4B5694] hover:bg-[#7288AE] text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5" /> Next Source
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={connection.dismissNotices}
+                aria-label="Dismiss"
+                className="p-1 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
       <div
         ref={playerContainerRef}
         className="w-full aspect-video rounded-2xl overflow-hidden shadow-2xl bg-black ring-1 ring-white/10 relative"
       >
-        {error ? (
+        {isError ? (
           <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-black via-zinc-900 to-black">
             <div className="text-center p-8 max-w-sm">
-              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-red-500/10 flex items-center justify-center">
-                <AlertCircle className="w-10 h-10 text-red-400/60" />
-              </div>
-              <p className="text-white/60 text-sm mb-5 font-medium">{error}</p>
-              <div className="flex items-center justify-center gap-3 flex-wrap">
-                {sources.length > 1 && (
-                  <>
-                    <button onClick={() => { setError(null); setCurrentSource(sources[0]); setIsLoading(true); }}
-                      className="px-5 py-2.5 bg-white/10 hover:bg-white/15 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2"
-                    >
-                      <RotateCcw className="w-4 h-4" /> Try Again
-                    </button>
-                    <button onClick={switchToNext}
-                      className="px-5 py-2.5 bg-[#4B5694] hover:bg-[#7288AE] text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2"
-                    >
-                      <SkipForward className="w-4 h-4" /> Next Source
-                    </button>
-                  </>
+              <div
+                className={`w-16 h-16 mx-auto mb-4 rounded-2xl flex items-center justify-center ${
+                  connection.status === "offline"
+                    ? "bg-amber-500/10 text-amber-400"
+                    : "bg-red-500/10 text-red-400/80"
+                }`}
+              >
+                {connection.status === "offline" ? (
+                  <WifiOff className="w-9 h-9" />
+                ) : (
+                  <AlertCircle className="w-10 h-10" />
                 )}
-                <button onClick={() => setShowSources(true)}
-                  className="px-5 py-2.5 bg-white/10 hover:bg-white/15 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2"
+              </div>
+              <p className="text-white/75 text-sm mb-5 font-medium">
+                {connection.errorMessage || `${currentSource?.name || "Source"} failed to load.`}
+              </p>
+              <div className="flex items-center justify-center gap-3 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => connection.retry()}
+                  className="px-5 py-2.5 bg-white/10 hover:bg-white/15 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" /> Try Again
+                </button>
+                {sources.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={switchToNext}
+                    className="px-5 py-2.5 bg-[#4B5694] hover:bg-[#7288AE] text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <SkipForward className="w-4 h-4" /> Next Source
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSources(true)}
+                  className="px-5 py-2.5 bg-white/10 hover:bg-white/15 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <Server className="w-4 h-4" /> Browse All
                 </button>
               </div>
             </div>
           </div>
-        ) : isOriginReady && currentSource?.url ? (
+        ) : (
           <>
-            <iframe
-              key={`${currentSource.type}-${retryCount}-${autoRetryCount}`}
-              ref={iframeRef}
-              src={currentSource.url}
-              width="100%"
-              height="100%"
-              frameBorder={0}
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
-              allowFullScreen={true}
-              referrerPolicy="origin"
-              title={title || "Watch"}
-              onLoad={() => {
-                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-                const elapsed = now - (iframeMountedAtRef.current || now);
-                if (autoRetryCount === 0 && elapsed >= 0 && elapsed < 75) {
-                  invalidateOriginWarmup(currentSource.url);
-                  setIsOriginReady(false);
-                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
-                  return;
-                }
-                setIsLoading(false);
-              }}
-              onError={() => {
-                if (autoRetryCount < 2) {
-                  invalidateOriginWarmup(currentSource.url);
-                  setIsOriginReady(false);
-                  setTimeout(() => setAutoRetryCount((c) => (c < 2 ? c + 1 : c)), 250);
-                  return;
-                }
-                handleIframeError();
-              }}
-            />
-            {isLoading && (
+            {connection.shouldMountIframe && connection.activeUrl ? (
+              <iframe
+                key={connection.iframeKey}
+                ref={iframeRef}
+                src={connection.activeUrl}
+                width="100%"
+                height="100%"
+                frameBorder={0}
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
+                allowFullScreen={true}
+                referrerPolicy="origin"
+                title={title || "Watch"}
+                onLoad={connection.handleIframeLoad}
+                onError={connection.handleIframeError}
+              />
+            ) : null}
+
+            {(connection.status === "connecting" || connection.status === "retrying") && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
                 <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                <span className="text-[11px] font-bold uppercase tracking-widest text-white/60">
-                  {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+                  {connection.status === "retrying" || connection.attempt > 0
+                    ? "Reconnecting to stream..."
+                    : "Connecting to stream..."}
                 </span>
               </div>
             )}
+
+            {connection.status === "slow" && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-2xl max-w-[calc(100%-1.5rem)]">
+                <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
+                <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
+                  Slow connection — still loading...
+                </span>
+                <button
+                  type="button"
+                  onClick={() => connection.retry()}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" /> Retry
+                </button>
+                {sources.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={switchToNext}
+                    className="px-2.5 py-1 rounded-lg bg-[#4B5694] hover:bg-[#7288AE] text-white text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    <SkipForward className="w-3 h-3" /> Next
+                  </button>
+                )}
+              </div>
+            )}
           </>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
-            <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-            <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
-              {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
-            </span>
-          </div>
         )}
       </div>
     </div>

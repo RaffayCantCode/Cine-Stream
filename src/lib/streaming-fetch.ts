@@ -10,14 +10,6 @@ interface StreamingAPIConfig {
 const STREAMING_APIS: StreamingAPIConfig[] = [
   {
     name: "Source 1",
-    baseUrl: "https://www.vidy.st",
-    type: "vidy",
-    quality: "Best",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://www.vidy.st",
-  },
-  {
-    name: "Source 2",
     baseUrl: "https://embedmaster.link",
     type: "embedmaster",
     quality: "Best",
@@ -25,12 +17,20 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
     healthCheckUrl: "https://embedmaster.link",
   },
   {
-    name: "Source 3",
+    name: "Source 2",
     baseUrl: "https://vidbolt.xyz",
     type: "vidbolt",
     quality: "Good",
     supportsNativeFullscreen: true,
     healthCheckUrl: "https://vidbolt.xyz",
+  },
+  {
+    name: "Source 3",
+    baseUrl: "https://www.vidy.st",
+    type: "vidy",
+    quality: "Best",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://www.vidy.st",
   },
   {
     name: "Source 4",

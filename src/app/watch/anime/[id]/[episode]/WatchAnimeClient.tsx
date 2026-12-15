@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -15,66 +15,7 @@ import type { SeasonInfo } from "@/lib/anime-fetch";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
 import { ANIME_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
-
-function buildAnimeIframeUrl(
-  provider: string,
-  animeId: string,
-  malId: string | null | undefined,
-  episode: number,
-  tmdbId?: number | null,
-  tmdbSeason?: number | null,
-  isMovie?: boolean,
-  episodeOffset?: number | null,
-  tmdbEpisode?: number | null
-): string {
-  const cleanNumeric = (id: string | null | undefined): string | null => {
-    if (!id) return null;
-    const digits = id.replace(/\D/g, "");
-    return digits || null;
-  };
-  const primaryId = cleanNumeric(animeId) || cleanNumeric(malId) || "";
-  const malClean = cleanNumeric(malId);
-  const effectiveTmdbSeason = tmdbSeason || 1;
-  const effectiveTmdbEpisode = tmdbEpisode != null ? tmdbEpisode : ((episode || 1) + (episodeOffset || 0));
-
-  switch (provider) {
-    case "animeplay":
-    case "megaplay":
-      // MegaPlay's /stream/mal/{malId} route has near-100% coverage across all seasons
-      // (including sequels/recent titles where /stream/ani/{aniId} returns 410).
-      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
-      return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
-    case "vidnest":
-      return primaryId ? `https://vidnest.fun/anime/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
-    case "embedmaster":
-      if (tmdbId) {
-        return isMovie
-          ? `https://embedmaster.link/v29psuwudy778gxesg/movie/${tmdbId}`
-          : `https://embedmaster.link/v29psuwudy778gxesg/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
-      }
-      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
-    case "animepahe":
-      return primaryId ? `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide` : "";
-    case "bingr": {
-      const bingrMal = malClean || primaryId;
-      if (primaryId) return `https://bingr.st/watch/anime/${primaryId}/${episode}`;
-      if (bingrMal) return `https://bingr.st/watch/anime/mal-${bingrMal}/${episode}`;
-      if (tmdbId) return isMovie ? `https://bingr.st/watch/movie/${tmdbId}` : `https://bingr.st/watch/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
-      return "";
-    }
-    case "vidsrc":
-      if (tmdbId) {
-        return isMovie
-          ? `https://vidsrc.sh/embed/movie/${tmdbId}`
-          : `https://vidsrc.sh/embed/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`;
-      }
-      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
-      return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
-    default:
-      if (malClean) return `https://megaplay.buzz/stream/mal/${malClean}/${episode}/sub`;
-      return primaryId ? `https://megaplay.buzz/stream/ani/${primaryId}/${episode}/sub` : "";
-  }
-}
+import { buildAnimeEmbedUrls } from "@/lib/anime-embed-urls";
 
 interface AnimeInfo {
   id: string;
@@ -196,11 +137,26 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   }, [sourceConfig]);
 
   const [forcedSource, setForcedSource] = useState<string>("animeplay");
+  const [switchNonce, setSwitchNonce] = useState(0);
+  const userSelectedKeyRef = useRef<string | null>(null);
   usePageContentReady(!isLoading);
+
+  useEffect(() => {
+    userSelectedKeyRef.current = null;
+  }, [animeId]);
 
   // Restore current/preferred source from URL query param or sessionStorage (scoped to animeId)
   useEffect(() => {
     if (typeof window !== "undefined" && servers.length > 0) {
+      // Preserve explicit user choice even when async sourceConfig arrives and re-computes `servers`
+      if (userSelectedKeyRef.current) {
+        const pinned = servers.find((s) => s.key === userSelectedKeyRef.current);
+        if (pinned) {
+          setForcedSource((prev) => (prev === pinned.key ? prev : pinned.key));
+          return;
+        }
+      }
+
       const urlParams = new URLSearchParams(window.location.search);
       const sourceParam = urlParams.get("source");
       // Clean up legacy global preference so new entries start fresh on Source 1
@@ -212,22 +168,26 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
       let resolvedKey: string | undefined;
 
       if (sourceParam) {
-        const num = parseInt(sourceParam, 10);
-        if (!isNaN(num) && num >= 1 && num <= servers.length) {
-          resolvedKey = servers[num - 1].key;
+        const match = servers.find((s) => s.key === sourceParam || s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
+        if (match) {
+          resolvedKey = match.key;
         } else {
-          const match = servers.find((s) => s.key === sourceParam || s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
-          if (match) resolvedKey = match.key;
+          const num = parseInt(sourceParam, 10);
+          if (!isNaN(num) && num >= 1 && num <= servers.length) {
+            resolvedKey = servers[num - 1].key;
+          }
         }
       }
 
       if (!resolvedKey && savedSource) {
-        const num = parseInt(savedSource, 10);
-        if (!isNaN(num) && num >= 1 && num <= servers.length) {
-          resolvedKey = servers[num - 1].key;
+        const match = servers.find((s) => s.key === savedSource || s.type === savedSource);
+        if (match) {
+          resolvedKey = match.key;
         } else {
-          const match = servers.find((s) => s.key === savedSource || s.type === savedSource);
-          if (match) resolvedKey = match.key;
+          const num = parseInt(savedSource, 10);
+          if (!isNaN(num) && num >= 1 && num <= servers.length) {
+            resolvedKey = servers[num - 1].key;
+          }
         }
       }
 
@@ -237,20 +197,23 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   }, [servers, animeId]);
 
   const handleSelectServer = useCallback((srvKey: string) => {
+    userSelectedKeyRef.current = srvKey;
     setForcedSource(srvKey);
+    setSwitchNonce((n) => n + 1);
     if (typeof window !== "undefined") {
-      const serverIdx = servers.findIndex((s) => s.key === srvKey);
-      const sourceNum = serverIdx >= 0 ? serverIdx + 1 : 1;
-      sessionStorage.setItem(`cinestream_anime_source_${animeId}`, String(sourceNum));
       try {
+        sessionStorage.setItem(`cinestream_anime_source_${animeId}`, srvKey);
         const url = new URL(window.location.href);
-        url.searchParams.set("source", String(sourceNum));
+        url.searchParams.set("source", srvKey);
         window.history.replaceState(null, "", url.toString());
       } catch {}
     }
-  }, [servers, animeId]);
+  }, [animeId]);
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
     const loadAnime = async () => {
       let hasCached = false;
       try {
@@ -267,9 +230,11 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
         const requestedSeasonNum = urlParams ? parseInt(urlParams.get("season") || "", 10) : NaN;
         const requestedSeasonId = urlParams ? urlParams.get("seasonId") : null;
 
-        const res = await fetch(`/api/anime/${encodeURIComponent(animeId)}`);
+        const res = await fetch(`/api/anime/${encodeURIComponent(animeId)}`, { signal: controller.signal });
+        if (cancelled) return;
         if (res.ok) {
           const json = await res.json();
+          if (cancelled) return;
           const a = json?.data?.anime || json?.data;
           if (a) {
             const isChinese = a.countryOfOrigin === "CN" || /[\u4e00-\u9fa5]/.test(a.jname || "") || /[\u4e00-\u9fa5]/.test(a.name || "");
@@ -326,6 +291,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
         const alRes = await fetch("https://graphql.anilist.co", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             query: `
               query ($id: Int) {
@@ -349,9 +315,11 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
             variables: { id: parseInt(animeId, 10) || 0 },
           }),
         });
+        if (cancelled) return;
 
         if (alRes.ok) {
           const alJson = await alRes.json();
+          if (cancelled) return;
           const media = alJson?.data?.Media;
           if (media) {
             const isChinese = media.countryOfOrigin === "CN" || /[\u4e00-\u9fa5]/.test(media.title?.native || "");
@@ -388,13 +356,21 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
         throw new Error("Could not find anime info");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load anime details");
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load anime details");
+        }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     };
 
     loadAnime();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [animeId]);
 
   // ── TMDB ID Resolver for Donghua and Universal sources (Source 3 & Source 6) ──
@@ -424,17 +400,25 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   const [animeEpisodes, setAnimeEpisodes] = useState<any[]>([]);
   useEffect(() => {
     if (!animeId) return;
+    let cancelled = false;
+    const controller = new AbortController();
     const tmdbQuery = anime?.tmdbId ? `&tmdbId=${anime.tmdbId}&tmdbSeason=${anime.tmdbSeason || 1}` : "";
     const nameQuery = anime?.name ? `&seasonName=${encodeURIComponent(anime.name)}` : "";
     const totQuery = anime?.totalEpisodes ? `&totalEpisodes=${anime.totalEpisodes}` : "";
-    fetch(`/api/anime/${animeId}/episodes?seasonId=${encodeURIComponent(animeId)}${tmdbQuery}${nameQuery}${totQuery}`)
+    fetch(`/api/anime/${animeId}/episodes?seasonId=${encodeURIComponent(animeId)}${tmdbQuery}${nameQuery}${totQuery}`, {
+      signal: controller.signal,
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        if (json?.success && Array.isArray(json?.data?.episodes)) {
+        if (!cancelled && json?.success && Array.isArray(json?.data?.episodes)) {
           setAnimeEpisodes(json.data.episodes);
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [animeId, anime?.tmdbId, anime?.tmdbSeason, anime?.name, anime?.totalEpisodes]);
 
   const cappedEpisodes = useMemo(() => {
@@ -606,11 +590,9 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
           })
           .catch(() => {});
       }
-      const serverIdx = servers.findIndex((s) => s.key === forcedSource);
-      const sourceNum = serverIdx >= 0 ? serverIdx + 1 : 1;
-      router.push(`/watch/anime/${animeId}/${newEp}?source=${sourceNum}`);
+      router.push(`/watch/anime/${animeId}/${newEp}?source=${encodeURIComponent(forcedSource)}`);
     },
-    [router, animeId, anime, forcedSource, servers, cappedEpisodes]
+    [router, animeId, anime, forcedSource, cappedEpisodes]
   );
 
   const releasedEpisodeCount = useMemo(() => {
@@ -706,18 +688,18 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
     ];
   }, [cappedEpisodes, totalEps, releasedEpisodeCount]);
 
-  const activeIframeUrl = useMemo(() => {
-    return buildAnimeIframeUrl(
-      forcedSource,
-      animeId || anime?.id || "",
-      anime?.idMal,
-      episodeNumber,
-      anime?.tmdbId,
-      currentEpDetail?.tmdbSeasonNumber ?? anime?.tmdbSeason,
-      anime?.format === "MOVIE",
-      anime?.episodeOffset,
-      currentEpDetail?.tmdbEpisodeNumber
-    );
+  const { primaryUrl: activeIframeUrl, alternateUrls: activeAlternateUrls } = useMemo(() => {
+    return buildAnimeEmbedUrls({
+      provider: forcedSource,
+      animeId: animeId || anime?.id || "",
+      malId: anime?.idMal,
+      episode: episodeNumber,
+      tmdbId: anime?.tmdbId,
+      tmdbSeason: currentEpDetail?.tmdbSeasonNumber ?? anime?.tmdbSeason,
+      isMovie: anime?.format === "MOVIE",
+      episodeOffset: anime?.episodeOffset,
+      tmdbEpisode: currentEpDetail?.tmdbEpisodeNumber,
+    });
   }, [forcedSource, animeId, anime, episodeNumber, currentEpDetail]);
 
   if (isLoading && !anime) {
@@ -754,12 +736,14 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
         isAnime={true}
       >
         <NativeHlsPlayer
-          key={`${animeId}-${episodeNumber}-${forcedSource}`}
+          key={`${animeId}-${episodeNumber}-${forcedSource}-${switchNonce}`}
           mediaType="anime"
           mediaId={animeId}
           episode={episodeNumber}
           fallbackIframeUrl={activeIframeUrl}
+          alternateIframeUrls={activeAlternateUrls}
           server={forcedSource}
+          autoUnlock={switchNonce > 0}
           title={`${anime.name} - Episode ${episodeNumber}`}
           poster={anime.bannerImage || anime.poster}
         />

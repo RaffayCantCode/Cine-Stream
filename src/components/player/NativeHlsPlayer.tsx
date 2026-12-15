@@ -1,14 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, memo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, memo } from "react";
 import type Hls from "hls.js";
-import { Loader2, AlertCircle, Play } from "lucide-react";
 import {
-  invalidateOriginWarmup,
-  isOriginWarmed,
-  warmEmbedOrigin,
-  preconnectEmbedOrigins,
-} from "@/lib/embed-warmup";
+  Loader2,
+  AlertCircle,
+  Play,
+  RotateCcw,
+  SkipForward,
+  Server,
+  WifiOff,
+  Wifi,
+  X,
+  AlertTriangle,
+} from "lucide-react";
+import { useEmbedConnection } from "@/hooks/useEmbedConnection";
 
 export interface SubtitleTrack {
   id: number;
@@ -54,12 +60,56 @@ interface NativeHlsPlayerProps {
   onSubtitlesLoaded?: (subtitles: SubtitleTrack[]) => void;
   onAudioTracksLoaded?: (audioTracks: AudioTrack[]) => void;
   fallbackIframeUrl?: string;
+  alternateIframeUrls?: readonly string[];
   isPlaying?: boolean;
   onTogglePlay?: (playing: boolean) => void;
   customSubtitle?: { url: string; label: string; lang?: string } | null;
   onModeChange?: (mode: "native" | "iframe") => void;
   server?: string;
+  sourceName?: string;
   reloadKey?: number;
+  autoUnlock?: boolean;
+  onNextSource?: () => void;
+  onOpenSources?: () => void;
+}
+
+function appendCustomSubtitleParam(
+  url: string,
+  customSubtitle?: { url: string; label: string; lang?: string } | null
+): string {
+  if (!url || !url.includes("embedmaster.link/") || !customSubtitle?.url) {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}sub_url[]=${encodeURIComponent(customSubtitle.url)}&sub_label[]=${encodeURIComponent(
+    customSubtitle.label || "Custom Subtitle"
+  )}`;
+}
+
+function buildMegaPlayAlternates(
+  primaryUrl: string | undefined,
+  mediaId: number | string | undefined,
+  episode: number
+): string[] {
+  if (!primaryUrl || !primaryUrl.includes("megaplay.buzz")) return [];
+  const alts: string[] = [];
+  const addWithParam = (cdn: string) => {
+    try {
+      const u = new URL(primaryUrl);
+      u.searchParams.set("s", cdn);
+      alts.push(u.toString());
+    } catch {
+      const sep = primaryUrl.includes("?") ? "&" : "?";
+      alts.push(`${primaryUrl}${sep}s=${cdn}`);
+    }
+  };
+  addWithParam("tcdn");
+  addWithParam("bcdn");
+  const numericAni = mediaId ? String(mediaId).replace(/\D/g, "") : "";
+  if (numericAni && !primaryUrl.includes(`/stream/ani/${numericAni}/`)) {
+    alts.push(`https://megaplay.buzz/stream/ani/${numericAni}/${episode}/sub`);
+  }
+  return alts;
 }
 
 export const NativeHlsPlayer = memo(function NativeHlsPlayer({
@@ -81,12 +131,17 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   onSubtitlesLoaded,
   onAudioTracksLoaded,
   fallbackIframeUrl,
+  alternateIframeUrls,
   isPlaying: externalIsPlaying,
   onTogglePlay,
   customSubtitle,
   onModeChange,
   server = "auto",
+  sourceName,
   reloadKey = 0,
+  autoUnlock = false,
+  onNextSource,
+  onOpenSources,
 }: NativeHlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -108,212 +163,217 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   useEffect(() => {
     return () => {
       if (hlsRef.current) {
-        try { hlsRef.current.destroy(); } catch {}
+        try {
+          hlsRef.current.destroy();
+        } catch {}
         hlsRef.current = null;
       }
     };
   }, []);
 
-  // Source 1 (AnimePlay/Megaplay) Click-to-Play protection.
-  // If reloadKey > 0, the user just clicked Reload as their gesture, so skip re-locking.
+  // Source 1 (AnimePlay/MegaPlay) Click-to-Play protection so browser autoplay policy
+  // receives a user gesture on first visit. Never re-locks on manual Reload.
   const isAnimePlaySource =
     mediaType === "anime" &&
     (server === "animeplay" ||
       server === "animesub" ||
       (fallbackIframeUrl?.includes("megaplay.buzz") ?? false));
 
-  const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource || reloadKey > 0);
-  const [liveIframeUrl, setLiveIframeUrl] = useState(
-    !isAnimePlaySource || reloadKey > 0 ? (fallbackIframeUrl || "") : ""
-  );
-  // Start deterministic on SSR & initial client render to avoid hydration mismatch.
-  const [isOriginReady, setIsOriginReady] = useState(false);
-  const [autoRetryCount, setAutoRetryCount] = useState(0);
-  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource || autoUnlock);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const iframeLoadedRef = useRef(false);
-  const iframeMountedAtRef = useRef<number>(0);
-  const loadWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const megaProbeRef = useRef({ hasDuration: false, hasProgress: false });
+  const fullscreenSyncTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // Reset Click-to-Play lock ONLY when the actual source/media/episode identity changes
+  const sourceIdentity = `${mediaType}:${mediaId ?? ""}:${season}:${episode}:${server}`;
+  const lastSourceIdentityRef = useRef(sourceIdentity);
+  useEffect(() => {
+    if (lastSourceIdentityRef.current !== sourceIdentity) {
+      lastSourceIdentityRef.current = sourceIdentity;
+      setIsClickUnlocked(!isAnimePlaySource || autoUnlock);
+    }
+  }, [sourceIdentity, isAnimePlaySource, autoUnlock]);
+
+  // If user clicks Reload while on Click-to-Play, treat that click as their gesture
+  const prevReloadKeyForUnlockRef = useRef(reloadKey);
+  useEffect(() => {
+    if (reloadKey !== prevReloadKeyForUnlockRef.current) {
+      prevReloadKeyForUnlockRef.current = reloadKey;
+      if (isAnimePlaySource && !isClickUnlocked) {
+        setIsClickUnlocked(true);
+      }
+    }
+  }, [reloadKey, isAnimePlaySource, isClickUnlocked]);
+
+  // Build effective primary + alternate URLs (preserving custom subtitles for EmbedMaster
+  // and automatic CDN mirror rotation for MegaPlay)
+  const effectivePrimaryUrl = useMemo(
+    () => appendCustomSubtitleParam(fallbackIframeUrl || "", customSubtitle),
+    [fallbackIframeUrl, customSubtitle]
+  );
+
+  const effectiveAlternates = useMemo(() => {
+    const list: string[] = [];
+    if (alternateIframeUrls) {
+      for (const alt of alternateIframeUrls) {
+        if (alt) list.push(appendCustomSubtitleParam(alt, customSubtitle));
+      }
+    }
+    if (isAnimePlaySource && fallbackIframeUrl) {
+      for (const megaAlt of buildMegaPlayAlternates(fallbackIframeUrl, mediaId, episode)) {
+        if (!list.includes(megaAlt)) list.push(megaAlt);
+      }
+    }
+    return list;
+  }, [alternateIframeUrls, customSubtitle, isAnimePlaySource, fallbackIframeUrl, mediaId, episode]);
+
+  const clearFullscreenSyncTimers = useCallback(() => {
+    for (const t of fullscreenSyncTimersRef.current) {
+      clearTimeout(t);
+    }
+    fullscreenSyncTimersRef.current = [];
+  }, []);
+
+  useEffect(() => clearFullscreenSyncTimers, [clearFullscreenSyncTimers]);
+
+  // Track EmbedMaster / Iframe Playback State to Detect Internal "Next Episode" Clicks
+  const hasEmbedBootedRef = useRef(false);
+  const lastEmbedTimeRef = useRef(0);
+  const embedDurationRef = useRef(0);
+  const megaProbeRef = useRef({ hasDuration: false, hasProgress: false, receivedReply: false });
   const megaHealCountRef = useRef(0);
   const [isMegaHealing, setIsMegaHealing] = useState(false);
 
-  // Reset auto-recovery state whenever the target URL or explicit reloadKey changes
+  const handleCleanIframeLoad = useCallback(
+    (iframe: HTMLIFrameElement) => {
+      // If the embedded player had already booted and been playing this episode,
+      // a subsequent top-level iframe load means the user clicked the source's
+      // internal "Next episode" button. Advance Cine-Stream to stay in sync.
+      if (mediaType !== "movie" && hasEmbedBootedRef.current && lastEmbedTimeRef.current > 30) {
+        hasEmbedBootedRef.current = false;
+        lastEmbedTimeRef.current = 0;
+        window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
+        if (onEnded) onEnded();
+        return;
+      }
+
+      clearFullscreenSyncTimers();
+      if (iframe?.contentWindow) {
+        const sendSync = () => {
+          if (iframeRef.current !== iframe || !iframe.contentWindow) return;
+          const doc = typeof document !== "undefined" ? (document as any) : {};
+          const isFull = Boolean(
+            doc.fullscreenElement ||
+              doc.webkitFullscreenElement ||
+              doc.mozFullScreenElement ||
+              doc.msFullscreenElement
+          );
+          try {
+            iframe.contentWindow.postMessage({ megaFullscreenState: isFull }, "*");
+            iframe.contentWindow.postMessage(JSON.stringify({ megaFullscreenState: isFull }), "*");
+            iframe.contentWindow.postMessage({ command: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
+            iframe.contentWindow.postMessage(
+              JSON.stringify({ command: isFull ? "enterFullscreen" : "exitFullscreen" }),
+              "*"
+            );
+            iframe.contentWindow.postMessage({ type: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
+            iframe.contentWindow.postMessage(
+              { event: isFull ? "fullscreen_on" : "fullscreen_off" },
+              "*"
+            );
+          } catch {}
+        };
+        sendSync();
+        fullscreenSyncTimersRef.current = [300, 1000, 2500, 5000].map((ms) =>
+          setTimeout(sendSync, ms)
+        );
+      }
+    },
+    [mediaType, onEnded, clearFullscreenSyncTimers]
+  );
+
+  // Shared, race-free iframe connection lifecycle hook
+  const connection = useEmbedConnection({
+    url: effectivePrimaryUrl,
+    alternateUrls: effectiveAlternates,
+    sourceKey: sourceIdentity,
+    enabled: useIframeFallback && Boolean(effectivePrimaryUrl) && (!isAnimePlaySource || isClickUnlocked),
+    reloadSignal: reloadKey,
+    sourceName: sourceName || "This source",
+    maxAutoRetries: 1,
+    onCleanLoad: handleCleanIframeLoad,
+  });
+
+  // Reset per-source playback tracking whenever source, episode, or primary URL changes
   useEffect(() => {
-    setAutoRetryCount(0);
-    setIframeLoaded(false);
-    setIsMegaHealing(false);
-    iframeLoadedRef.current = false;
-    megaProbeRef.current = { hasDuration: false, hasProgress: false };
+    hasEmbedBootedRef.current = false;
+    lastEmbedTimeRef.current = 0;
+    embedDurationRef.current = 0;
+    megaProbeRef.current = { hasDuration: false, hasProgress: false, receivedReply: false };
     megaHealCountRef.current = 0;
-    if (loadWatchdogRef.current) {
-      clearTimeout(loadWatchdogRef.current);
-      loadWatchdogRef.current = null;
-    }
-  }, [fallbackIframeUrl, reloadKey]);
+    setIsMegaHealing(false);
+    clearFullscreenSyncTimers();
+  }, [sourceIdentity, effectivePrimaryUrl, clearFullscreenSyncTimers]);
 
-  // Pre-warm embed origin in Chromium's cross-site iframe partition so the first
-  // iframe navigation never hits a cold DNS/TLS/QUIC reset or connection lost error.
+  // ── Source 1 (MegaPlay) non-destructive manifest health probe ─────────
+  // MegaPlay occasionally boots with JW Player Error 232011 (duration === 0) even
+  // though the iframe HTML loaded. We poll { cmd: "GET_TIME" } and ONLY rotate
+  // mirrors if duration stays 0 past a generous grace period (12s normal / 20s slow).
+  // We NEVER kill a loaded stream (duration > 0) just because the user is paused or buffering.
   useEffect(() => {
-    if (!fallbackIframeUrl) {
-      setIsOriginReady(true);
+    if (
+      !useIframeFallback ||
+      !isAnimePlaySource ||
+      !isClickUnlocked ||
+      connection.status !== "ready"
+    ) {
       return;
     }
 
-    preconnectEmbedOrigins([fallbackIframeUrl]);
-
-    const forceWarm = reloadKey > 0 || autoRetryCount > 0;
-    if (!forceWarm && isOriginWarmed(fallbackIframeUrl)) {
-      setIsOriginReady(true);
-      return;
-    }
-
-    let cancelled = false;
-    setIsOriginReady(false);
-    warmEmbedOrigin(fallbackIframeUrl, { force: forceWarm }).then(() => {
-      if (!cancelled) setIsOriginReady(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [fallbackIframeUrl, reloadKey, autoRetryCount]);
-
-  // Automatic silent self-healing: if the mounted iframe hangs without firing onLoad
-  // within 7.5s, re-warm the origin and remount automatically (up to 2 retries).
-  useEffect(() => {
-    const shouldMountIframe =
-      useIframeFallback &&
-      Boolean(fallbackIframeUrl) &&
-      (!isAnimePlaySource || isClickUnlocked) &&
-      isOriginReady;
-
-    if (!shouldMountIframe) return;
-
-    iframeMountedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
-    setIframeLoaded(false);
-    iframeLoadedRef.current = false;
-
-    if (loadWatchdogRef.current) {
-      clearTimeout(loadWatchdogRef.current);
-      loadWatchdogRef.current = null;
-    }
-
-    if (autoRetryCount >= 2) return;
-
-    loadWatchdogRef.current = setTimeout(() => {
-      loadWatchdogRef.current = null;
-      if (iframeLoadedRef.current) return;
-      if (fallbackIframeUrl) {
-        invalidateOriginWarmup(fallbackIframeUrl);
-      }
-      setAutoRetryCount((c) => (c < 2 ? c + 1 : c));
-    }, 7500);
-
-    return () => {
-      if (loadWatchdogRef.current) {
-        clearTimeout(loadWatchdogRef.current);
-        loadWatchdogRef.current = null;
-      }
-    };
-  }, [useIframeFallback, fallbackIframeUrl, isAnimePlaySource, isClickUnlocked, isOriginReady, autoRetryCount]);
-
-  const maxAutoRetries = isAnimePlaySource ? 3 : 2;
-  const triggerSilentAutoRetry = useCallback(() => {
-    if (autoRetryCount >= maxAutoRetries) return;
-    if (fallbackIframeUrl) {
-      invalidateOriginWarmup(fallbackIframeUrl);
-    }
-    setIframeLoaded(false);
-    setIsOriginReady(false);
-    setTimeout(() => {
-      setAutoRetryCount((c) => (c < maxAutoRetries ? c + 1 : c));
-    }, 250);
-  }, [autoRetryCount, maxAutoRetries, fallbackIframeUrl]);
-
-  // ── Source 1 (MegaPlay) silent self-heal for Error Code 232011 ─────────
-  // MegaPlay occasionally boots with a dead/blocked initial stream (JW Player
-  // Error 232011) even though the iframe HTML fired onLoad normally.
-  // MegaPlay's handle-bridge responds to { cmd: "GET_TIME" } with its live
-  // { event: "CURRENT_TIME", time, duration }. If duration stays 0 (manifest
-  // failed) or playback never advances past 1.5s during initial startup, we
-  // silently reload the iframe (and rotate MegaPlay's CDN param on subsequent
-  // attempts) so the error self-heals automatically without manual reload.
-  useEffect(() => {
-    if (!useIframeFallback || !isAnimePlaySource || !isClickUnlocked || !iframeLoaded) return;
-
-    megaProbeRef.current = { hasDuration: false, hasProgress: false };
+    megaProbeRef.current = { hasDuration: false, hasProgress: false, receivedReply: false };
 
     const ping = () => {
+      if (megaProbeRef.current.hasDuration) return;
       try {
         iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ cmd: "GET_TIME" }), "*");
       } catch {}
     };
     ping();
-    const pingTimer = setInterval(ping, 800);
+    const pingTimer = setInterval(ping, 1000);
 
-    const heal = () => {
-      if (megaHealCountRef.current >= 3) {
+    const graceMs = connection.isSlowNetwork ? 20000 : 12000;
+    const deadManifestTimer = setTimeout(() => {
+      if (megaProbeRef.current.hasDuration) {
         setIsMegaHealing(false);
         return;
       }
-      megaHealCountRef.current += 1;
-      setIsMegaHealing(true);
-      if (fallbackIframeUrl) {
-        invalidateOriginWarmup(fallbackIframeUrl);
-      }
-      iframeLoadedRef.current = false;
-      setIframeLoaded(false);
-      setIsOriginReady(false);
-      setTimeout(() => {
-        setAutoRetryCount((c) => c + 1);
-      }, 200);
-    };
 
-    // Manifest never loaded (duration === 0 after 6s) -> silent reload
-    const deadTimer = setTimeout(() => {
-      if (!megaProbeRef.current.hasDuration) heal();
-    }, 6000);
-
-    // Duration loaded or frame froze on startup (Error 232011 on first segment) -> silent reload
-    const stallTimer = setTimeout(() => {
-      if (
-        megaProbeRef.current.hasDuration &&
-        !megaProbeRef.current.hasProgress &&
-        megaHealCountRef.current < 2
-      ) {
-        heal();
+      // Only silently auto-rotate mirror up to 2 times; beyond that, show a non-blocking prompt
+      if (megaHealCountRef.current < 2) {
+        megaHealCountRef.current += 1;
+        setIsMegaHealing(true);
+        connection.retry({ rotateMirror: true });
       } else {
         setIsMegaHealing(false);
+        connection.reportPlaybackWarning(
+          "Stream didn't start automatically. Try reloading or switching sources."
+        );
       }
-    }, 10500);
+    }, graceMs);
 
     return () => {
       clearInterval(pingTimer);
-      clearTimeout(deadTimer);
-      clearTimeout(stallTimer);
+      clearTimeout(deadManifestTimer);
     };
-  }, [useIframeFallback, isAnimePlaySource, isClickUnlocked, iframeLoaded, fallbackIframeUrl, autoRetryCount]);
-
-  const lastSourceKeyRef = useRef(`${server}-${mediaId}-${episode}`);
-  useEffect(() => {
-    const currentKey = `${server}-${mediaId}-${episode}`;
-    if (lastSourceKeyRef.current !== currentKey) {
-      lastSourceKeyRef.current = currentKey;
-      if (isAnimePlaySource) {
-        setIsClickUnlocked(false);
-        setLiveIframeUrl("");
-      } else {
-        setIsClickUnlocked(true);
-        setLiveIframeUrl(fallbackIframeUrl || "");
-      }
-    } else {
-      if (!isAnimePlaySource || isClickUnlocked) {
-        if (fallbackIframeUrl && liveIframeUrl !== fallbackIframeUrl) {
-          setLiveIframeUrl(fallbackIframeUrl);
-        }
-      }
-    }
-  }, [server, mediaId, episode, isAnimePlaySource, isClickUnlocked, fallbackIframeUrl, liveIframeUrl]);
+  }, [
+    useIframeFallback,
+    isAnimePlaySource,
+    isClickUnlocked,
+    connection.status,
+    connection.iframeKey,
+    connection.isSlowNetwork,
+    connection.retry,
+    connection.reportPlaybackWarning,
+  ]);
 
   const handleClickUnlock = useCallback((e?: React.SyntheticEvent) => {
     if (e) {
@@ -321,10 +381,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       e.stopPropagation();
     }
     setIsClickUnlocked(true);
-    if (fallbackIframeUrl) {
-      setLiveIframeUrl(fallbackIframeUrl);
-    }
-  }, [fallbackIframeUrl]);
+  }, []);
 
   // ── Step 1: Immediate Direct / Iframe Source Selection ──
   useEffect(() => {
@@ -334,8 +391,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       setIsLoading(false);
       return;
     }
-
-    // Default to clean embed iframe immediately (bypassing slow direct HLS scraping)
     setUseIframeFallback(true);
     setIsLoading(false);
   }, [directSrc]);
@@ -345,7 +400,9 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     const video = videoRef.current;
     if (useIframeFallback || !streamUrl) {
       if (hlsRef.current) {
-        try { hlsRef.current.destroy(); } catch {}
+        try {
+          hlsRef.current.destroy();
+        } catch {}
         hlsRef.current = null;
       }
       return;
@@ -353,11 +410,16 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     if (!video) return;
 
     let cancelled = false;
+    let networkRecoveries = 0;
+    let mediaRecoveries = 0;
+    let onLoadedMetadata: (() => void) | null = null;
     setIsLoading(true);
     setError(null);
 
     if (hlsRef.current) {
-      try { hlsRef.current.destroy(); } catch {}
+      try {
+        hlsRef.current.destroy();
+      } catch {}
       hlsRef.current = null;
     }
 
@@ -381,9 +443,10 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
 
           hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
             if (cancelled) return;
+            networkRecoveries = 0;
+            mediaRecoveries = 0;
             setIsLoading(false);
 
-            // Quality levels
             const mappedQualities: QualityLevel[] = data.levels.map((lvl, index) => ({
               id: index,
               height: lvl.height,
@@ -393,7 +456,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
             setQualities(mappedQualities);
             if (onQualitiesLoaded) onQualitiesLoaded(mappedQualities);
 
-            // Audio tracks
             if (hls.audioTracks && hls.audioTracks.length > 0) {
               const mappedAudio: AudioTrack[] = hls.audioTracks.map((t, index) => ({
                 id: index,
@@ -404,7 +466,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               if (onAudioTracksLoaded) onAudioTracksLoaded(mappedAudio);
             }
 
-            // Subtitle tracks in manifest
             if (hls.subtitleTracks && hls.subtitleTracks.length > 0) {
               const mappedSubs: SubtitleTrack[] = hls.subtitleTracks.map((s, index) => ({
                 id: index,
@@ -425,18 +486,47 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           });
 
           hls.on(HlsLib.Events.ERROR, (_, data) => {
+            if (cancelled) return;
             if (data.fatal) {
               switch (data.type) {
                 case HlsLib.ErrorTypes.NETWORK_ERROR:
-                  hls.startLoad();
+                  if (networkRecoveries < 3) {
+                    networkRecoveries += 1;
+                    hls.startLoad();
+                  } else {
+                    hls.destroy();
+                    hlsRef.current = null;
+                    if (effectivePrimaryUrl) {
+                      setUseIframeFallback(true);
+                    } else {
+                      setError("Network error while loading stream.");
+                    }
+                    setIsLoading(false);
+                  }
                   break;
                 case HlsLib.ErrorTypes.MEDIA_ERROR:
-                  hls.recoverMediaError();
+                  if (mediaRecoveries < 2) {
+                    mediaRecoveries += 1;
+                    hls.recoverMediaError();
+                  } else {
+                    hls.destroy();
+                    hlsRef.current = null;
+                    if (effectivePrimaryUrl) {
+                      setUseIframeFallback(true);
+                    } else {
+                      setError("Media decoding error during playback.");
+                    }
+                    setIsLoading(false);
+                  }
                   break;
                 default:
                   hls.destroy();
-                  // Graceful fallback to sandbox iframe
-                  setUseIframeFallback(true);
+                  hlsRef.current = null;
+                  if (effectivePrimaryUrl) {
+                    setUseIframeFallback(true);
+                  } else {
+                    setError("Unable to play this stream.");
+                  }
                   setIsLoading(false);
                   break;
               }
@@ -444,12 +534,13 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           });
         } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = streamUrl;
-          video.addEventListener("loadedmetadata", () => {
+          onLoadedMetadata = () => {
             if (cancelled) return;
             setIsLoading(false);
             if (startProgress > 0) video.currentTime = startProgress;
             if (autoPlay) video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-          });
+          };
+          video.addEventListener("loadedmetadata", onLoadedMetadata);
         } else {
           setUseIframeFallback(true);
           setIsLoading(false);
@@ -466,12 +557,26 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
 
     return () => {
       cancelled = true;
+      if (onLoadedMetadata && video) {
+        video.removeEventListener("loadedmetadata", onLoadedMetadata);
+      }
       if (hlsRef.current) {
-        hlsRef.current.destroy();
+        try {
+          hlsRef.current.destroy();
+        } catch {}
         hlsRef.current = null;
       }
     };
-  }, [streamUrl, useIframeFallback, autoPlay, startProgress, onQualitiesLoaded, onSubtitlesLoaded, onAudioTracksLoaded]);
+  }, [
+    streamUrl,
+    useIframeFallback,
+    autoPlay,
+    startProgress,
+    effectivePrimaryUrl,
+    onQualitiesLoaded,
+    onSubtitlesLoaded,
+    onAudioTracksLoaded,
+  ]);
 
   // ── Sync Playback Rate ──
   useEffect(() => {
@@ -499,7 +604,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     const getTargetContainer = () => {
       return (
         video.closest('[data-cinema-player="true"]') ||
-        video.closest('.fixed.inset-0') ||
+        video.closest(".fixed.inset-0") ||
         document.documentElement
       ) as HTMLElement;
     };
@@ -546,47 +651,17 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     }
   }, [mediaType, useIframeFallback, onModeChange]);
 
-  // ── Track EmbedMaster / Iframe Playback State to Detect Internal "Next Episode" Clicks ──
-  const hasEmbedBootedRef = useRef(false);
-  const lastEmbedTimeRef = useRef(0);
-  const embedDurationRef = useRef(0);
-  const rawIframeUrl = liveIframeUrl || fallbackIframeUrl;
-  // On MegaPlay silent retries:
-  // attempt 0 -> default URL, attempt 1 -> fresh reload of default URL (same as manual Reload),
-  // attempt 2 -> ?s=tcdn, attempt 3 -> ?s=bcdn (MegaPlay's built-in alternate CDNs).
-  const retryAdjustedIframeUrl = (() => {
-    if (!rawIframeUrl) return rawIframeUrl;
-    if (!isAnimePlaySource || !rawIframeUrl.includes("megaplay.buzz") || autoRetryCount <= 1) {
-      return rawIframeUrl;
-    }
-    const cdnParam = autoRetryCount === 2 ? "tcdn" : "bcdn";
-    try {
-      const u = new URL(rawIframeUrl);
-      u.searchParams.set("s", cdnParam);
-      return u.toString();
-    } catch {
-      const sep = rawIframeUrl.includes("?") ? "&" : "?";
-      return `${rawIframeUrl}${sep}s=${cdnParam}`;
-    }
-  })();
-  const effectiveIframeUrl =
-    retryAdjustedIframeUrl && retryAdjustedIframeUrl.includes("embedmaster.link/") && customSubtitle?.url
-      ? `${retryAdjustedIframeUrl}${retryAdjustedIframeUrl.includes("?") ? "&" : "?"}sub_url[]=${encodeURIComponent(
-          customSubtitle.url
-        )}&sub_label[]=${encodeURIComponent(customSubtitle.label || "Custom Subtitle")}`
-      : retryAdjustedIframeUrl;
-
+  // ── Verified postMessage listener for active iframe ONLY ──
   useEffect(() => {
-    hasEmbedBootedRef.current = false;
-    lastEmbedTimeRef.current = 0;
-    embedDurationRef.current = 0;
-  }, [effectiveIframeUrl, mediaId, season, episode, server]);
-
-  useEffect(() => {
-    if (!useIframeFallback || mediaType === "movie") return;
+    if (!useIframeFallback) return;
 
     const handleEmbedMessage = (e: MessageEvent) => {
       if (!e.data) return;
+
+      // Strictly ignore messages from anything other than our currently mounted iframe
+      const currentWin = iframeRef.current?.contentWindow;
+      if (!currentWin || e.source !== currentWin) return;
+
       let data = e.data;
       if (typeof data === "string") {
         try {
@@ -597,32 +672,53 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       }
       if (!data || typeof data !== "object") return;
 
-      // MegaPlay (Source 1) handle-bridge health probe reply
-      if (
-        data.event === "CURRENT_TIME" &&
-        iframeRef.current?.contentWindow &&
-        e.source === iframeRef.current.contentWindow
-      ) {
+      // MegaPlay (Source 1 Anime) handle-bridge health probe reply
+      if (data.event === "CURRENT_TIME") {
+        megaProbeRef.current.receivedReply = true;
         const dur = Number(data.duration) || 0;
         const t = Number(data.time) || 0;
         if (dur > 0) {
           megaProbeRef.current.hasDuration = true;
           embedDurationRef.current = dur;
           setIsMegaHealing(false);
+          connection.reportPlaybackActive();
         }
         if (dur > 0 && t >= 1.5) {
           megaProbeRef.current.hasProgress = true;
           hasEmbedBootedRef.current = true;
           lastEmbedTimeRef.current = t;
+          if (onProgress) onProgress(t, dur);
         }
         return;
       }
 
-      // Source 1 (EmbedMaster) emits { source: "embedmaster_player", event: "...", info: ... }
+      // VidNest / AnimePahe explicit error or time signals
+      if (data.event === "error") {
+        connection.reportPlaybackWarning(
+          `${sourceName || "This source"} reported a playback error. Try reloading or switching sources.`
+        );
+        return;
+      }
+
+      const vidTime =
+        data.event === "time" && typeof data.time === "number"
+          ? (data.time as number)
+          : data.type === "watching-log" && typeof data.currentTime === "number"
+          ? (data.currentTime as number)
+          : null;
+      if (vidTime !== null) {
+        hasEmbedBootedRef.current = true;
+        lastEmbedTimeRef.current = vidTime;
+        connection.reportPlaybackActive();
+        if (onProgress) onProgress(vidTime, Number(data.duration) || 0);
+      }
+
+      // Source 2 (EmbedMaster) emits { source: "embedmaster_player", event: "...", info: ... }
       if (data.source === "embedmaster_player") {
         const evt = String(data.event || "");
         if (evt === "play" || evt === "duration") {
           hasEmbedBootedRef.current = true;
+          connection.reportPlaybackActive();
         }
         if (evt === "duration" && typeof data.info === "number" && data.info > 0) {
           embedDurationRef.current = data.info;
@@ -631,36 +727,53 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           const t = data.info;
           if (t > 2) {
             hasEmbedBootedRef.current = true;
+            connection.reportPlaybackActive();
           }
-          // If the user was near the end of the episode and the iframe reset to 0 on a new episode
-          const prevT = lastEmbedTimeRef.current;
-          const dur = embedDurationRef.current;
-          if (
-            prevT > 120 &&
-            ((dur > 0 && prevT >= Math.max(dur * 0.85, dur - 180)) || prevT > 900) &&
-            t >= 0 &&
-            t < 10
-          ) {
-            lastEmbedTimeRef.current = 0;
-            window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
-            if (onEnded) onEnded();
-            return;
+          if (onProgress) onProgress(t, embedDurationRef.current);
+
+          if (mediaType !== "movie") {
+            const prevT = lastEmbedTimeRef.current;
+            const dur = embedDurationRef.current;
+            if (
+              prevT > 120 &&
+              ((dur > 0 && prevT >= Math.max(dur * 0.85, dur - 180)) || prevT > 900) &&
+              t >= 0 &&
+              t < 10
+            ) {
+              lastEmbedTimeRef.current = 0;
+              window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
+              if (onEnded) onEnded();
+              return;
+            }
           }
           lastEmbedTimeRef.current = t;
         }
-        if (evt === "ended") {
+        if (evt === "ended" && mediaType !== "movie") {
           window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
           if (onEnded) onEnded();
+        }
+        if (evt === "error") {
+          connection.reportPlaybackWarning(
+            `${sourceName || "This source"} encountered a playback interruption.`
+          );
         }
       }
     };
 
     window.addEventListener("message", handleEmbedMessage);
     return () => window.removeEventListener("message", handleEmbedMessage);
-  }, [useIframeFallback, mediaType, onEnded]);
+  }, [
+    useIframeFallback,
+    mediaType,
+    onEnded,
+    onProgress,
+    sourceName,
+    connection.reportPlaybackActive,
+    connection.reportPlaybackWarning,
+  ]);
 
   // ── Fallback Iframe Mode ──
-  if (useIframeFallback && fallbackIframeUrl) {
+  if (useIframeFallback && effectivePrimaryUrl) {
     if (isAnimePlaySource && !isClickUnlocked) {
       return (
         <button
@@ -669,7 +782,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           aria-label="Start playback"
           className="w-full h-full relative bg-black flex items-center justify-center overflow-hidden select-none cursor-pointer group border-0 p-0 text-left appearance-none outline-none focus:outline-none touch-manipulation z-20"
         >
-          {/* Poster backdrop with blur and dark gradient */}
           {poster && (
             <div
               className="absolute inset-0 bg-cover bg-center blur-md opacity-30 scale-105 transition-transform duration-700 pointer-events-none"
@@ -677,11 +789,8 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-black via-black/70 to-black/90 pointer-events-none" />
-
-          {/* Ambient glow */}
           <div className="absolute w-72 h-72 rounded-full bg-primary/25 blur-3xl pointer-events-none animate-pulse" />
 
-          {/* Center Play Button & Title */}
           <div className="relative z-10 flex flex-col items-center justify-center gap-5 p-8 rounded-3xl bg-zinc-950/70 border border-white/10 group-hover:border-primary/50 backdrop-blur-xl shadow-[0_25px_60px_rgba(0,0,0,0.9)] group-hover:scale-105 active:scale-95 transition-all duration-300 pointer-events-none">
             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-tr from-primary to-violet-500 flex items-center justify-center shadow-2xl shadow-primary/50 group-hover:shadow-primary/70 group-hover:scale-110 transition-all duration-300 ring-4 ring-white/10">
               <Play className="w-10 h-10 sm:w-12 sm:h-12 text-white fill-white ml-1.5 transition-transform duration-200" />
@@ -700,94 +809,193 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       );
     }
 
+    const showLoadingOverlay =
+      connection.status === "connecting" ||
+      connection.status === "retrying" ||
+      isMegaHealing;
+
     return (
       <div
         className="absolute inset-0 w-full h-full bg-black flex items-center justify-center overflow-hidden"
         style={{ width: "100%", height: "100%" }}
       >
-        {effectiveIframeUrl && isOriginReady ? (
+        {connection.status === "offline" || connection.status === "error" ? (
+          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-black via-zinc-950 to-black p-6 z-20">
+            <div className="text-center max-w-md space-y-5">
+              <div
+                className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center border ${
+                  connection.status === "offline"
+                    ? "bg-amber-500/10 border-amber-400/20 text-amber-400"
+                    : "bg-rose-500/10 border-rose-400/20 text-rose-400"
+                }`}
+              >
+                {connection.status === "offline" ? (
+                  <WifiOff className="w-8 h-8" />
+                ) : (
+                  <AlertCircle className="w-8 h-8" />
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <h3 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+                  {connection.status === "offline"
+                    ? "Connection Interrupted"
+                    : `${sourceName || "Source"} Unavailable`}
+                </h3>
+                <p className="text-xs sm:text-sm text-white/60 leading-relaxed">
+                  {connection.errorMessage ||
+                    "Could not connect to this streaming source. Try retrying or switching to another source."}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => connection.retry({ rotateMirror: true })}
+                  className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold border border-white/15 transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Retry Source</span>
+                </button>
+                {onNextSource && (
+                  <button
+                    type="button"
+                    onClick={onNextSource}
+                    className="px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 active:scale-95 text-primary-foreground text-xs font-bold border border-white/15 transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    <span>Next Source</span>
+                  </button>
+                )}
+                {onOpenSources && (
+                  <button
+                    type="button"
+                    onClick={onOpenSources}
+                    className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold border border-white/15 transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <Server className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>All Sources</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
           <>
-            <iframe
-              key={`${effectiveIframeUrl}-${autoRetryCount}`}
-              ref={iframeRef}
-              src={effectiveIframeUrl}
-              width="100%"
-              height="100%"
-              frameBorder={0}
-              className="w-full h-full border-0 block pointer-events-auto"
-              style={{ width: "100%", height: "100%", minWidth: "100%", minHeight: "100%", border: 0 }}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              referrerPolicy="origin"
-              title={title || "Video Stream"}
-              onError={() => {
-                triggerSilentAutoRetry();
-              }}
-              onLoad={(e) => {
-                // Detect instant chrome-error://chromewebdata/ load on cold connection reset (<75ms)
-                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-                const elapsed = now - (iframeMountedAtRef.current || now);
-                if (autoRetryCount === 0 && elapsed >= 0 && elapsed < 75) {
-                  triggerSilentAutoRetry();
-                  return;
-                }
+            {connection.shouldMountIframe && connection.activeUrl ? (
+              <iframe
+                key={connection.iframeKey}
+                ref={iframeRef}
+                src={connection.activeUrl}
+                width="100%"
+                height="100%"
+                frameBorder={0}
+                className="w-full h-full border-0 block pointer-events-auto"
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  minWidth: "100%",
+                  minHeight: "100%",
+                  border: 0,
+                }}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="origin"
+                title={title || "Video Stream"}
+                onError={connection.handleIframeError}
+                onLoad={connection.handleIframeLoad}
+              />
+            ) : null}
 
-                if (loadWatchdogRef.current) {
-                  clearTimeout(loadWatchdogRef.current);
-                  loadWatchdogRef.current = null;
-                }
-                iframeLoadedRef.current = true;
-                setIframeLoaded(true);
-
-                // If the embedded player had already booted and been playing this episode,
-                // a subsequent top-level iframe load means the user clicked the source's
-                // internal "Next episode" button. Advance Cine-Stream to stay in sync.
-                if (mediaType !== "movie" && hasEmbedBootedRef.current && lastEmbedTimeRef.current > 30) {
-                  hasEmbedBootedRef.current = false;
-                  lastEmbedTimeRef.current = 0;
-                  window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
-                  if (onEnded) onEnded();
-                  return;
-                }
-
-                const iframe = e.currentTarget;
-                if (iframe?.contentWindow) {
-                  const doc = typeof document !== "undefined" ? (document as any) : {};
-                  const isFull = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
-                  const sendSync = () => {
-                    try {
-                      iframe.contentWindow?.postMessage({ megaFullscreenState: isFull }, "*");
-                      iframe.contentWindow?.postMessage(JSON.stringify({ megaFullscreenState: isFull }), "*");
-                      iframe.contentWindow?.postMessage({ command: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-                      iframe.contentWindow?.postMessage(JSON.stringify({ command: isFull ? "enterFullscreen" : "exitFullscreen" }), "*");
-                      iframe.contentWindow?.postMessage({ type: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-                      iframe.contentWindow?.postMessage({ event: isFull ? "fullscreen_on" : "fullscreen_off" }, "*");
-                    } catch {}
-                  };
-                  sendSync();
-                  setTimeout(sendSync, 300);
-                  setTimeout(sendSync, 1000);
-                  setTimeout(sendSync, 2500);
-                  setTimeout(sendSync, 5000);
-                }
-              }}
-            />
-            {(!iframeLoaded || isMegaHealing) && (
+            {/* Primary Connecting / Reconnecting Overlay */}
+            {showLoadingOverlay && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
                 <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                <span className="text-[11px] font-bold uppercase tracking-widest text-white/60">
-                  {autoRetryCount > 0 || isMegaHealing ? "Reconnecting to stream..." : "Connecting to stream..."}
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+                  {isMegaHealing
+                    ? "Switching stream mirror..."
+                    : connection.status === "retrying" || connection.attempt > 0
+                    ? "Reconnecting to stream..."
+                    : "Connecting to stream..."}
                 </span>
               </div>
             )}
+
+            {/* Slow-Connection Non-Blocking Bar: Keeps the iframe alive while giving instant escape hatches */}
+            {connection.status === "slow" && !isMegaHealing && (
+              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.9)] max-w-[calc(100%-2rem)]">
+                <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
+                <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
+                  Slow connection — still loading...
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => connection.retry({ rotateMirror: true })}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Retry
+                  </button>
+                  {onNextSource && (
+                    <button
+                      type="button"
+                      onClick={onNextSource}
+                      className="px-2.5 py-1 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <SkipForward className="w-3 h-3" /> Next
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Non-Blocking Mid-Playback Network / Stream Recovery Banner */}
+            {(connection.networkNotice || connection.playbackWarning) &&
+              connection.status === "ready" && (
+                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-zinc-950/95 border border-amber-400/25 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.9)] max-w-[calc(100%-2rem)]">
+                  {connection.networkNotice === "offline" ? (
+                    <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+                  ) : connection.networkNotice === "restored" ? (
+                    <Wifi className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <span className="text-xs font-semibold text-white/85">
+                    {connection.networkNotice === "offline"
+                      ? "Connection lost — playback may pause until back online."
+                      : connection.networkNotice === "restored"
+                      ? "Back online. Reload source if playback stalled."
+                      : connection.playbackWarning}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => connection.retry({ rotateMirror: true })}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reload
+                    </button>
+                    {onNextSource && (
+                      <button
+                        type="button"
+                        onClick={onNextSource}
+                        className="px-2.5 py-1 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1"
+                      >
+                        <SkipForward className="w-3 h-3" /> Next
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={connection.dismissNotices}
+                      aria-label="Dismiss notice"
+                      className="p-1 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
           </>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black">
-            <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-            <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
-              {autoRetryCount > 0 ? "Reconnecting to stream..." : "Connecting to stream..."}
-            </span>
-          </div>
         )}
       </div>
     );
@@ -800,10 +1008,13 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     large: "text-base md:text-2xl",
   };
 
-  const currentFontSize = subtitleSettings?.fontSize ? fontSizeMap[subtitleSettings.fontSize] || "text-base" : "text-base";
+  const currentFontSize = subtitleSettings?.fontSize
+    ? fontSizeMap[subtitleSettings.fontSize] || "text-base"
+    : "text-base";
   const currentFontColor = subtitleSettings?.fontColor || "#FFFFFF";
   const currentBgColor = subtitleSettings?.bgColor || "#000000";
-  const currentBgOpacity = subtitleSettings?.bgOpacity !== undefined ? subtitleSettings.bgOpacity / 100 : 0.6;
+  const currentBgOpacity =
+    subtitleSettings?.bgOpacity !== undefined ? subtitleSettings.bgOpacity / 100 : 0.6;
 
   return (
     <div className="w-full h-full relative bg-black select-none overflow-hidden flex items-center justify-center">
@@ -830,7 +1041,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         onWaiting={() => setIsLoading(true)}
         onPlaying={() => setIsLoading(false)}
       >
-        {/* Custom OpenSubtitles Track */}
         {customSubtitle?.url && (
           <track
             key="custom-opensubtitles"
@@ -842,7 +1052,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           />
         )}
 
-        {/* Render WebVTT subtitle tracks */}
         {subtitles.map((sub) =>
           sub.url ? (
             <track
@@ -857,7 +1066,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         )}
       </video>
 
-      {/* Loading Spinner */}
       {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-xs pointer-events-none z-20">
           <div className="flex flex-col items-center gap-3">
@@ -869,7 +1077,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         </div>
       )}
 
-      {/* Error View */}
       {error && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/85 z-30 p-6">
           <div className="text-center max-w-md space-y-4">

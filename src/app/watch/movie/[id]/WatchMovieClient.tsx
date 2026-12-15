@@ -85,21 +85,21 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
 
-    // Guarantee Vidy is strictly Source 1, EmbedMaster is Source 2, and VidBolt is Source 3
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx > 0) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.unshift(vidy);
-    }
+    // Guarantee EmbedMaster is Source 1, VidBolt is Source 2, and Vidy is Source 3
     const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx !== -1 && emIdx !== 1) {
+    if (emIdx > 0) {
       const [em] = ordered.splice(emIdx, 1);
-      ordered.splice(1, 0, em);
+      ordered.unshift(em);
     }
     const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 2) {
+    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
       const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(2, 0, bolt);
+      ordered.splice(1, 0, bolt);
+    }
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 2) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.splice(2, 0, vidy);
     }
 
     return ordered.map((s, index) => ({
@@ -116,15 +116,21 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("movie", movieId);
     return base[0] || {
-      url: `https://www.vidy.st/movie/${movieId}`,
+      url: `https://embedmaster.link/v29psuwudy778gxesg/movie/${movieId}`,
       name: "Source 1",
-      type: "vidy",
+      type: "embedmaster",
       quality: "Best",
       tag: "best",
     };
   });
 
   const userSelectedTypeRef = useRef<string | null>(null);
+  const [switchNonce, setSwitchNonce] = useState(0);
+
+  // Reset per-movie source selection override when navigating to a different movie
+  useEffect(() => {
+    userSelectedTypeRef.current = null;
+  }, [movieId]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && sources.length > 0) {
@@ -184,25 +190,27 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   }, [sources, movieId]);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchMovie = async () => {
       try {
-        let activeMovie = movie;
+        let activeMovie = movie && Number(movie.id) === Number(movieId) ? movie : null;
         if (!activeMovie) {
           try {
             const cached = sessionStorage.getItem(`cinestream_movie_${movieId}`);
             if (cached) {
               activeMovie = JSON.parse(cached);
-              setMovie(activeMovie);
+              if (!cancelled) setMovie(activeMovie);
             }
           } catch {}
         }
         if (!activeMovie) {
           activeMovie = await fetchJson<Movie>(`/api/tmdb/movie/${movieId}`);
+          if (cancelled) return;
           setMovie(activeMovie);
         }
 
         // Record watch history
-        if (activeMovie) {
+        if (activeMovie && !cancelled) {
           if (session?.user) {
             fetch("/api/watch-history", {
               method: "POST",
@@ -240,12 +248,15 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
           } catch {}
         }
       } catch (err) {
-        if (!movie) {
+        if (!cancelled && (!movie || Number(movie.id) !== Number(movieId))) {
           setError(err instanceof Error ? err.message : "Failed to load movie");
         }
       }
     };
     fetchMovie();
+    return () => {
+      cancelled = true;
+    };
   }, [movieId, session]);
 
   // Client navigations skip blocking metadata generation, so keep the tab title
@@ -303,6 +314,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
           if (found) {
             userSelectedTypeRef.current = found.type;
             setActiveSource(found);
+            setSwitchNonce((n) => n + 1);
             if (typeof window !== "undefined") {
               try {
                 sessionStorage.setItem(`cinestream_movie_source_${movieId}`, found.type);
@@ -315,7 +327,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
         }}
       >
         <NativeHlsPlayer
-          key={`${movieId}-${activeSource.type}`}
+          key={`${movieId}-${activeSource.type}-${switchNonce}`}
           mediaType="movie"
           mediaId={movieId}
           fallbackIframeUrl={activeSource.url}

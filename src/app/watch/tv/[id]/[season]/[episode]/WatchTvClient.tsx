@@ -116,21 +116,21 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
       if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
     });
 
-    // Guarantee Vidy is strictly Source 1, EmbedMaster is Source 2, and VidBolt is Source 3
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx > 0) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.unshift(vidy);
-    }
+    // Guarantee EmbedMaster is Source 1, VidBolt is Source 2, and Vidy is Source 3
     const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx !== -1 && emIdx !== 1) {
+    if (emIdx > 0) {
       const [em] = ordered.splice(emIdx, 1);
-      ordered.splice(1, 0, em);
+      ordered.unshift(em);
     }
     const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 2) {
+    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
       const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(2, 0, bolt);
+      ordered.splice(1, 0, bolt);
+    }
+    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 2) {
+      const [vidy] = ordered.splice(vidyIdx, 1);
+      ordered.splice(2, 0, vidy);
     }
 
     return ordered.map((s, index) => ({
@@ -147,15 +147,21 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
   const [activeSource, setActiveSource] = useState<StreamingSource>(() => {
     const base = getStreamingSources("tv", showId, seasonNumber, episodeNumber);
     return base[0] || {
-      url: `https://www.vidy.st/tv/${showId}/${seasonNumber}/${episodeNumber}`,
+      url: `https://embedmaster.link/v29psuwudy778gxesg/tv/${showId}/${seasonNumber}/${episodeNumber}`,
       name: "Source 1",
-      type: "vidy",
+      type: "embedmaster",
       quality: "Best",
       tag: "best",
     };
   });
 
   const userSelectedTypeRef = useRef<string | null>(null);
+  const [switchNonce, setSwitchNonce] = useState(0);
+
+  // Reset per-show source selection override when navigating to a different show
+  useEffect(() => {
+    userSelectedTypeRef.current = null;
+  }, [showId]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && sources.length > 0) {
@@ -227,7 +233,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
 
     const loadShowAndSeason = async () => {
       try {
-        let activeShow = show;
+        let activeShow = show && Number(show.id) === Number(showId) ? show : null;
         if (!activeShow) {
           try {
             const cached = sessionStorage.getItem(`cinestream_tv_${showId}`);
@@ -478,9 +484,8 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
           })
           .catch(() => {});
       }
-      const sourceIndex = sources.findIndex((s) => s.type === activeSource.type);
-      const sourceNum = sourceIndex >= 0 ? sourceIndex + 1 : 1;
-      router.push(`/watch/tv/${showId}/${newSeason}/${newEpisode}?source=${sourceNum}`);
+      const sourceType = activeSource.type || "embedmaster";
+      router.push(`/watch/tv/${showId}/${newSeason}/${newEpisode}?source=${encodeURIComponent(sourceType)}`);
     },
     [router, show, showId, sources, activeSource.type, allSeasonsData, seasonData]
   );
@@ -536,6 +541,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
           if (found) {
             userSelectedTypeRef.current = found.type;
             setActiveSource(found);
+            setSwitchNonce((n) => n + 1);
             if (typeof window !== "undefined") {
               try {
                 sessionStorage.setItem(`cinestream_tv_source_${showId}`, found.type);
@@ -550,7 +556,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
         onSelectEpisode={handleSelectEpisode}
       >
         <NativeHlsPlayer
-          key={`${showId}-${seasonNumber}-${episodeNumber}-${activeSource.type}`}
+          key={`${showId}-${seasonNumber}-${episodeNumber}-${activeSource.type}-${switchNonce}`}
           mediaType="tv"
           mediaId={showId}
           season={seasonNumber}

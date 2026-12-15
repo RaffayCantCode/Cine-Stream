@@ -50,7 +50,7 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidnest", "animepahe",
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (vidy), 2=best (embedmaster), 3=good (vidbolt), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
+// Movie/TV: 1=best (embedmaster), 2=good (vidbolt), 3=best (vidy), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
     embedmaster: "best",
@@ -110,15 +110,20 @@ export function resolveSourceConfig(
   entries.sort((a, b) => a.position - b.position);
 
   if (category === "movie") {
-    const vidyIdx = entries.findIndex((e) => e.key === "vidy");
-    if (vidyIdx > 0) {
-      const [vidy] = entries.splice(vidyIdx, 1);
-      entries.unshift(vidy);
-    }
     const emIdx = entries.findIndex((e) => e.key === "embedmaster");
-    if (emIdx !== -1 && emIdx !== 1) {
+    if (emIdx > 0) {
       const [em] = entries.splice(emIdx, 1);
-      entries.splice(1, 0, em);
+      entries.unshift(em);
+    }
+    const vidboltIdx = entries.findIndex((e) => e.key === "vidbolt");
+    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
+      const [bolt] = entries.splice(vidboltIdx, 1);
+      entries.splice(1, 0, bolt);
+    }
+    const vidyIdx = entries.findIndex((e) => e.key === "vidy");
+    if (vidyIdx !== -1 && vidyIdx !== 2) {
+      const [vidy] = entries.splice(vidyIdx, 1);
+      entries.splice(2, 0, vidy);
     }
   }
 
@@ -126,7 +131,7 @@ export function resolveSourceConfig(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v1";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v2";
 const SOURCE_CONFIG_TTL_MS = 10 * 60_000; // 10 minutes
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;

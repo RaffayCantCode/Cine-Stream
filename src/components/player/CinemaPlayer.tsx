@@ -229,6 +229,7 @@ export function CinemaPlayer({
   // Reload Source state
   const [reloadKey, setReloadKey] = useState(0);
   const [isReloading, setIsReloading] = useState(false);
+  const reloadFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleReloadSource = useCallback(() => {
     setIsReloading(true);
@@ -238,10 +239,60 @@ export function CinemaPlayer({
         onReloadSource();
       } catch {}
     }
-    setTimeout(() => {
+    if (reloadFeedbackTimerRef.current) {
+      clearTimeout(reloadFeedbackTimerRef.current);
+    }
+    reloadFeedbackTimerRef.current = setTimeout(() => {
+      reloadFeedbackTimerRef.current = null;
       setIsReloading(false);
     }, 750);
   }, [onReloadSource]);
+
+  // Clean up reload feedback timer on unmount and clear spinner on server switch
+  useEffect(() => {
+    return () => {
+      if (reloadFeedbackTimerRef.current) {
+        clearTimeout(reloadFeedbackTimerRef.current);
+        reloadFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reloadFeedbackTimerRef.current) {
+      clearTimeout(reloadFeedbackTimerRef.current);
+      reloadFeedbackTimerRef.current = null;
+    }
+    setIsReloading(false);
+  }, [activeServer.key, activeServer.type]);
+
+  const handleSelectNextServer = useCallback(() => {
+    if (!servers || servers.length <= 1) return;
+    const currentKey = activeServer.key || activeServer.type;
+    const currentIdx = servers.findIndex((s) => (s.key || s.type) === currentKey);
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % servers.length : 0;
+    const nextServer = servers[nextIdx];
+    if (nextServer) {
+      onSelectServer(nextServer);
+    }
+  }, [servers, activeServer.key, activeServer.type, onSelectServer]);
+
+  const handleOpenSourcesMenu = useCallback(() => {
+    cancelIslandTimers();
+    setIslandOpen(true);
+    setShowEpisodeCarousel(false);
+    setShowServerMenu(true);
+  }, [cancelIslandTimers]);
+
+  // Helper to ensure postMessage events originate from an iframe currently mounted inside this player
+  const isEventFromActiveIframe = useCallback((source: MessageEventSource | null): boolean => {
+    if (!source || !containerRef.current) return false;
+    const iframes = containerRef.current.querySelectorAll("iframe");
+    for (let i = 0; i < iframes.length; i++) {
+      if (iframes[i].contentWindow === source) return true;
+    }
+    return false;
+  }, []);
 
   const [selectedSeasonNum, setSelectedSeasonNum] = useState<number>(metadata.season || 1);
 
@@ -332,7 +383,7 @@ export function CinemaPlayer({
     return () => {
       timers.forEach(clearTimeout);
     };
-  }, [broadcastFullscreenState, reloadKey]);
+  }, [broadcastFullscreenState, reloadKey, activeServer.key, activeServer.type]);
 
   // Synchronize source player and site controls fullscreen:
   // Intercept any fullscreen request from child video or iframe and redirect it to the cinema player container.
@@ -424,7 +475,7 @@ export function CinemaPlayer({
     };
 
     const handleMessage = (e: MessageEvent) => {
-      if (!e.data) return;
+      if (!e.data || !isEventFromActiveIframe(e.source)) return;
       const doc = document as any;
       let data = e.data;
       if (typeof data === "string") {
@@ -513,7 +564,7 @@ export function CinemaPlayer({
       window.removeEventListener("message", handleMessage);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [toggleFullscreen, handleTogglePlay, handleToggleTopBar]);
+  }, [toggleFullscreen, handleTogglePlay, handleToggleTopBar, broadcastFullscreenState, isEventFromActiveIframe]);
 
 
 
@@ -685,7 +736,7 @@ export function CinemaPlayer({
     };
 
     const handlePlayerEvents = (e: MessageEvent) => {
-      if (!e.data) return;
+      if (!e.data || !isEventFromActiveIframe(e.source)) return;
       let data = e.data;
       if (typeof data === "string") {
         try {
@@ -730,7 +781,7 @@ export function CinemaPlayer({
       window.removeEventListener("cinestream:iframe-next-episode", handleIframeNext);
       window.removeEventListener("message", handlePlayerEvents);
     };
-  }, [nextEpisodeInfo, onSelectEpisode]);
+  }, [nextEpisodeInfo, onSelectEpisode, isEventFromActiveIframe]);
 
   // Episode chunk ranges for large seasons (e.g. 50, 100, 1000+ anime episodes)
   const episodeRanges = useMemo(() => {
@@ -908,7 +959,6 @@ export function CinemaPlayer({
         />
 
         <div
-          key={reloadKey}
           className="absolute inset-0 w-full h-full flex items-center justify-center"
           style={{ width: "100%", height: "100%" }}
         >
@@ -918,6 +968,9 @@ export function CinemaPlayer({
                 isPlaying,
                 onTogglePlay: setIsPlaying,
                 reloadKey,
+                sourceName: activeServer.name,
+                onNextSource: servers.length > 1 ? handleSelectNextServer : undefined,
+                onOpenSources: handleOpenSourcesMenu,
               })
             : children}
         </div>
