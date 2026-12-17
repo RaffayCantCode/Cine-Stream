@@ -263,16 +263,12 @@ export function VideoPlayer({
     autoPlayTriggeredRef.current = false;
   }, [season, episode, currentSource?.type]);
 
-  const isLoadingRef = useRef(isLoading);
-  isLoadingRef.current = isLoading;
-
   // Listen to verified postMessage events from ONLY the currently mounted iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!event.data) return;
       const currentWin = iframeRef.current?.contentWindow;
       if (!currentWin || event.source !== currentWin) return;
-      if (isLoadingRef.current) return;
 
       let parsedMsg = event.data;
       if (typeof parsedMsg === "string") {

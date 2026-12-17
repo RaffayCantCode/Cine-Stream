@@ -136,8 +136,8 @@ export function useEmbedConnection({
     return list;
   }, [url, alternateUrls]);
 
-  const sessionIdRef = useRef(0);
-  const [sessionId, setSessionId] = useState(0);
+  const sessionIdRef = useRef(1);
+  const [sessionId, setSessionId] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const [mirrorIndex, setMirrorIndex] = useState(0);
   const [status, setStatus] = useState<EmbedConnectionStatus>(() =>
@@ -150,6 +150,10 @@ export function useEmbedConnection({
 
   const statusRef = useRef<EmbedConnectionStatus>(status);
   statusRef.current = status;
+  const attemptRef = useRef(attempt);
+  attemptRef.current = attempt;
+  const mirrorIndexRef = useRef(mirrorIndex);
+  mirrorIndexRef.current = mirrorIndex;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const onCleanLoadRef = useRef(onCleanLoad);
@@ -161,6 +165,8 @@ export function useEmbedConnection({
 
   const spinnerRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onlineRecoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInitKeyRef = useRef<string>(`${sourceKey}::${url ?? ""}::${enabled}`);
 
   const activeUrl = mirrorUrls[mirrorIndex % Math.max(mirrorUrls.length, 1)] || "";
 
@@ -173,7 +179,54 @@ export function useEmbedConnection({
       clearTimeout(onlineRecoverTimerRef.current);
       onlineRecoverTimerRef.current = null;
     }
+    if (autoRetryTimerRef.current) {
+      clearTimeout(autoRetryTimerRef.current);
+      autoRetryTimerRef.current = null;
+    }
   }, []);
+
+  const armSession = useCallback(
+    (activeSid: number, targetUrl: string) => {
+      clearTimers();
+
+      if (!enabledRef.current || !targetUrl) {
+        setStatus("idle");
+        setErrorMessage(null);
+        return;
+      }
+
+      if (!isBrowserOnline()) {
+        setStatus("offline");
+        setErrorMessage("Your internet connection appears to be offline.");
+        return;
+      }
+
+      setErrorMessage(null);
+      if (statusRef.current !== "ready") {
+        setStatus("connecting");
+      }
+
+      // Lightweight DNS + preconnect hint only (zero hidden iframes, zero blocking)
+      preconnectEmbedOrigins([targetUrl]);
+
+      const slowNet = detectSlowNetwork();
+      setIsSlowNetwork(slowNet);
+
+      // Safety release for the full-screen loading overlay:
+      // Many embed players render and start video BEFORE window.onload finishes (e.g. a slow
+      // analytics/poster subresource). After 6s (9s on slow connections), dismiss the blocking
+      // spinner into a non-blocking "slow" pill so the iframe underneath is immediately usable
+      // and NEVER falsely killed or replaced with "Source Unavailable".
+      const revealMs = slowNet ? 9000 : 6000;
+      spinnerRevealTimerRef.current = setTimeout(() => {
+        if (activeSid !== sessionIdRef.current) return;
+        if (statusRef.current === "connecting") {
+          setStatus("slow");
+        }
+      }, revealMs);
+    },
+    [clearTimers]
+  );
 
   const startSession = useCallback(
     (nextAttempt: number, nextMirrorIndex: number) => {
@@ -204,34 +257,26 @@ export function useEmbedConnection({
 
       setErrorMessage(null);
       setStatus("connecting");
-
-      // Lightweight DNS + preconnect hint only (zero hidden iframes, zero blocking)
-      preconnectEmbedOrigins([targetUrl]);
-
-      const slowNet = detectSlowNetwork();
-      setIsSlowNetwork(slowNet);
-
-      // Safety release for the full-screen loading overlay:
-      // Many embed players render and start video BEFORE window.onload finishes (e.g. a slow
-      // analytics/poster subresource). After 6s (9s on slow connections), dismiss the blocking
-      // spinner into a non-blocking "slow" pill so the iframe underneath is immediately usable
-      // and NEVER falsely killed or replaced with "Source Unavailable".
-      const revealMs = slowNet ? 9000 : 6000;
-      spinnerRevealTimerRef.current = setTimeout(() => {
-        if (nextSid !== sessionIdRef.current) return;
-        if (statusRef.current === "connecting") {
-          setStatus("slow");
-        }
-      }, revealMs);
+      armSession(nextSid, targetUrl);
     },
-    [clearTimers]
+    [clearTimers, armSession]
   );
 
-  // Clean isolated reset whenever sourceKey, primary url, or enabled changes
+  // Clean isolated reset whenever sourceKey, primary url, or enabled changes.
+  // On initial mount, keep sessionId=1 intact so the first <iframe> is NEVER aborted
+  // and remounted mid-handshake.
   useEffect(() => {
-    startSession(0, 0);
+    const currentKey = `${sourceKey}::${url ?? ""}::${enabled}`;
+    if (lastInitKeyRef.current === currentKey) {
+      const targetUrl =
+        mirrorUrlsRef.current[mirrorIndexRef.current % Math.max(mirrorUrlsRef.current.length, 1)] ||
+        "";
+      armSession(sessionIdRef.current, targetUrl);
+    } else {
+      lastInitKeyRef.current = currentKey;
+      startSession(0, 0);
+    }
     return () => {
-      sessionIdRef.current += 1;
       clearTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -326,11 +371,28 @@ export function useEmbedConnection({
       return;
     }
 
+    // Automatically recover once from transient initial load/redirect failures
+    if (attemptRef.current === 0) {
+      const sid = sessionIdRef.current;
+      setStatus("connecting");
+      setErrorMessage(null);
+      autoRetryTimerRef.current = setTimeout(() => {
+        autoRetryTimerRef.current = null;
+        if (sid !== sessionIdRef.current || !enabledRef.current) return;
+        const nextMirror =
+          mirrorUrlsRef.current.length > 1
+            ? (mirrorIndexRef.current + 1) % mirrorUrlsRef.current.length
+            : mirrorIndexRef.current;
+        startSession(1, nextMirror);
+      }, 600);
+      return;
+    }
+
     setStatus("error");
     setErrorMessage(
       `${sourceNameRef.current} failed to load. Try retrying or switching to another source.`
     );
-  }, [clearTimers]);
+  }, [clearTimers, startSession]);
 
   const retry = useCallback(
     (options?: { rotateMirror?: boolean }) => {
