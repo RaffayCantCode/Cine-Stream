@@ -1,4 +1,4 @@
-import { getDefaultMovieOrder } from "./streaming-fetch";
+import { getDefaultMovieOrder, type StreamingSource } from "./streaming-fetch";
 
 export const SOURCE_TAGS = [
   "best",
@@ -128,6 +128,48 @@ export function resolveSourceConfig(
   }
 
   return entries.map(({ key, tag }) => ({ key, tag }));
+}
+
+/**
+ * Single shared helper for ordering and tagging movie/TV streaming sources
+ * according to the D1 admin source config (with legacy key normalization).
+ */
+export function orderMovieSources(
+  baseSources: StreamingSource[],
+  sourceConfig: SourceConfigEntry[] | null | undefined
+): StreamingSource[] {
+  if (!sourceConfig || sourceConfig.length === 0) {
+    return baseSources.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
+  }
+
+  const byType = new Map(baseSources.map((s) => [s.type, s]));
+  const ordered: StreamingSource[] = [];
+
+  for (const entry of sourceConfig) {
+    const key =
+      entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr"
+        ? "vidbolt"
+        : entry.key;
+    const src = byType.get(key);
+    if (src && !ordered.some((o) => o.type === src.type)) {
+      ordered.push({
+        ...src,
+        tag: entry.tag,
+        quality: (SOURCE_TAG_LABELS[entry.tag] as StreamingSource["quality"]) || src.quality,
+      });
+    }
+  }
+
+  for (const s of baseSources) {
+    if (!ordered.some((o) => o.type === s.type)) {
+      ordered.push(s);
+    }
+  }
+
+  return ordered.map((s, index) => ({
+    ...s,
+    name: `Source ${index + 1}`,
+  }));
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.

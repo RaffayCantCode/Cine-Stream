@@ -21,6 +21,7 @@ import {
 import { StreamingSource, getStreamingSources } from "@/lib/streaming-fetch";
 import {
   fetchSourceConfig,
+  orderMovieSources,
   SOURCE_TAG_LABELS,
   TAG_STYLES,
   type SourceTag,
@@ -91,65 +92,24 @@ export function VideoPlayer({
 
   const sources = useMemo(() => {
     const base = getStreamingSources(type, id, season, episode, initialProgressRef.current);
-    if (!sourceConfig || sourceConfig.length === 0) {
-      return base.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
-    }
-    const byType = new Map(base.map((s) => [s.type, s]));
-    const ordered: StreamingSource[] = [];
-    sourceConfig.forEach((entry) => {
-      const key =
-        entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr"
-          ? "vidbolt"
-          : entry.key;
-      const src = byType.get(key);
-      if (src && !ordered.some((o) => o.type === src.type)) {
-        ordered.push({ ...src, tag: entry.tag });
-      }
-    });
-    base.forEach((s) => {
-      if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
-    });
-
-    const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx > 0) {
-      const [em] = ordered.splice(emIdx, 1);
-      ordered.unshift(em);
-    }
-    const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
-      const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(1, 0, bolt);
-    }
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx !== -1 && vidyIdx !== 2) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.splice(2, 0, vidy);
-    }
-
-    return ordered.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
+    return orderMovieSources(base, sourceConfig);
   }, [type, id, season, episode, sourceConfig]);
 
   const sourcePrefKey = getSourcePrefKey(type, id, userId);
   const globalPrefKey = `sv_src_global_${userId}_${type}`;
 
-  // Track selected provider type (string) rather than object reference so async
-  // sourceConfig arrival NEVER triggers a spurious iframe reload or infinite spinner.
+  // Track selected provider type (string) deterministically during SSR & hydration
+  // (never read localStorage inside useState initializer to avoid hydration mismatch).
   const [selectedType, setSelectedType] = useState<string>(() => {
     if (forcedSource) {
       const match = sources.find((s) => s.type === forcedSource || s.name === forcedSource);
       if (match) return match.type;
     }
-    if (type === "tv" && typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
-        if (saved && !forcedSource) {
-          const found = sources.find((s) => s.type === saved || s.name === saved);
-          if (found) return found.type;
-        }
-      } catch {}
-    }
     return sources[0]?.type || "embedmaster";
   });
+  const [prefResolved, setPrefResolved] = useState<boolean>(
+    () => type !== "tv" || Boolean(forcedSource)
+  );
   const [switchNonce, setSwitchNonce] = useState(0);
   const userPickedRef = useRef(false);
   const loadedPrefKeyRef = useRef<string | null>(null);
@@ -158,23 +118,34 @@ export function VideoPlayer({
   useEffect(() => {
     userPickedRef.current = false;
     loadedPrefKeyRef.current = null;
-  }, [type, id]);
+    if (type === "tv" && !forcedSource) {
+      setPrefResolved(false);
+    } else {
+      setPrefResolved(true);
+    }
+  }, [type, id, forcedSource]);
 
   // Restore saved TV preference once session resolves (unless user already picked a source)
   useEffect(() => {
-    if (sessionStatus === "loading" || userPickedRef.current || forcedSource) return;
-    if (loadedPrefKeyRef.current === sourcePrefKey) return;
+    if (type !== "tv" || forcedSource) {
+      setPrefResolved(true);
+      return;
+    }
+    if (sessionStatus === "loading" || userPickedRef.current) return;
+    if (loadedPrefKeyRef.current === sourcePrefKey) {
+      setPrefResolved(true);
+      return;
+    }
     loadedPrefKeyRef.current = sourcePrefKey;
 
-    if (type === "tv") {
-      try {
-        const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
-        if (saved) {
-          const found = sources.find((s) => s.type === saved || s.name === saved);
-          if (found) setSelectedType(found.type);
-        }
-      } catch {}
-    }
+    try {
+      const saved = localStorage.getItem(sourcePrefKey) || localStorage.getItem(globalPrefKey);
+      if (saved) {
+        const found = sources.find((s) => s.type === saved || s.name === saved);
+        if (found) setSelectedType(found.type);
+      }
+    } catch {}
+    setPrefResolved(true);
   }, [sessionStatus, sourcePrefKey, globalPrefKey, sources, forcedSource, type]);
 
   // Apply forcedSource prop when explicitly passed
@@ -205,7 +176,7 @@ export function VideoPlayer({
   const connection = useEmbedConnection({
     url: currentSource?.url,
     sourceKey,
-    enabled: Boolean(currentSource?.url),
+    enabled: prefResolved && Boolean(currentSource?.url),
     reloadSignal: forceReloadCount,
     sourceName: currentSource?.name || "This source",
   });
@@ -347,16 +318,6 @@ export function VideoPlayer({
     connection.reportPlaybackActive,
     connection.reportPlaybackWarning,
   ]);
-
-  useEffect(() => {
-    const frame = iframeRef.current;
-    if (!frame) return;
-    frame.setAttribute(
-      "allow",
-      "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
-    );
-    frame.setAttribute("allowfullscreen", "true");
-  }, [connection.iframeKey]);
 
   useEffect(() => {
     if (!onToggleTheater) return;
@@ -649,7 +610,7 @@ export function VideoPlayer({
                 height="100%"
                 frameBorder={0}
                 className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
                 title={title || "Watch"}
@@ -658,10 +619,10 @@ export function VideoPlayer({
               />
             ) : null}
 
-            {connection.status === "connecting" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
-                <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+            {connection.isOverlayVisible && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+                <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...
                 </span>
               </div>
@@ -671,7 +632,7 @@ export function VideoPlayer({
               <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-2xl max-w-[calc(100%-1.5rem)]">
                 <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
                 <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
-                  Still loading...
+                  Having trouble?
                 </span>
                 <button
                   type="button"

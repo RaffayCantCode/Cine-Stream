@@ -1,7 +1,7 @@
 // CineStream Service Worker
 // Strategy: Fast Network-first with timeout for HTML, Cache-first for static + images
 // CACHE_VERSION is updated to bust previous worker cache.
-const CACHE_VERSION = 'v38-public-api-cache';
+const CACHE_VERSION = 'v39-public-api-cache';
 const CACHE_NAME = `cinestream-${CACHE_VERSION}`;
 const IMAGE_CACHE = `cinestream-images-${CACHE_VERSION}`;
 const STATIC_CACHE = `cinestream-static-${CACHE_VERSION}`;
@@ -263,7 +263,9 @@ self.addEventListener('fetch', (event) => {
         }
         try {
           const response = await fetch(request);
-          if (response && response.ok) {
+          const cc = (response?.headers?.get('cache-control') || '').toLowerCase();
+          const isCacheable = response && response.ok && !cc.includes('no-store') && !cc.includes('private');
+          if (isCacheable) {
             const headers = new Headers(response.headers);
             headers.set('x-sw-cached-at', String(Date.now()));
             const body = await response.clone().arrayBuffer();

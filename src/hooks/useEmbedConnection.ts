@@ -36,6 +36,8 @@ export interface UseEmbedConnectionResult {
   iframeKey: string;
   /** True while the iframe should be mounted in the DOM. */
   shouldMountIframe: boolean;
+  /** True during the brief initial loading state (~1.8s max or until onLoad) before revealing the iframe. */
+  isOverlayVisible: boolean;
   /** Number of manual retries/reloads in the current session. */
   attempt: number;
   /** Human-readable error message when `status === "error"` or `status === "offline"`. */
@@ -136,12 +138,17 @@ export function useEmbedConnection({
     return list;
   }, [url, alternateUrls]);
 
+  const currentKey = `${sourceKey}::${url ?? ""}::${enabled}`;
   const sessionIdRef = useRef(1);
   const [sessionId, setSessionId] = useState(1);
+  const [syncedKey, setSyncedKey] = useState(currentKey);
   const [attempt, setAttempt] = useState(0);
   const [mirrorIndex, setMirrorIndex] = useState(0);
   const [status, setStatus] = useState<EmbedConnectionStatus>(() =>
     enabled && url ? "connecting" : "idle"
+  );
+  const [isOverlayVisible, setIsOverlayVisible] = useState<boolean>(() =>
+    Boolean(enabled && url)
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [networkNotice, setNetworkNotice] = useState<"offline" | "restored" | null>(null);
@@ -163,14 +170,19 @@ export function useEmbedConnection({
   const mirrorUrlsRef = useRef(mirrorUrls);
   mirrorUrlsRef.current = mirrorUrls;
 
+  const overlayRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spinnerRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onlineRecoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastInitKeyRef = useRef<string>(`${sourceKey}::${url ?? ""}::${enabled}`);
+  const lastInitKeyRef = useRef<string>(currentKey);
 
   const activeUrl = mirrorUrls[mirrorIndex % Math.max(mirrorUrls.length, 1)] || "";
 
   const clearTimers = useCallback(() => {
+    if (overlayRevealTimerRef.current) {
+      clearTimeout(overlayRevealTimerRef.current);
+      overlayRevealTimerRef.current = null;
+    }
     if (spinnerRevealTimerRef.current) {
       clearTimeout(spinnerRevealTimerRef.current);
       spinnerRevealTimerRef.current = null;
@@ -191,12 +203,14 @@ export function useEmbedConnection({
 
       if (!enabledRef.current || !targetUrl) {
         setStatus("idle");
+        setIsOverlayVisible(false);
         setErrorMessage(null);
         return;
       }
 
       if (!isBrowserOnline()) {
         setStatus("offline");
+        setIsOverlayVisible(false);
         setErrorMessage("Your internet connection appears to be offline.");
         return;
       }
@@ -204,6 +218,7 @@ export function useEmbedConnection({
       setErrorMessage(null);
       if (statusRef.current !== "ready") {
         setStatus("connecting");
+        setIsOverlayVisible(true);
       }
 
       // Lightweight DNS + preconnect hint only (zero hidden iframes, zero blocking)
@@ -212,18 +227,23 @@ export function useEmbedConnection({
       const slowNet = detectSlowNetwork();
       setIsSlowNetwork(slowNet);
 
-      // Safety release for the full-screen loading overlay:
-      // Many embed players render and start video BEFORE window.onload finishes (e.g. a slow
-      // analytics/poster subresource). After 6s (9s on slow connections), dismiss the blocking
-      // spinner into a non-blocking "slow" pill so the iframe underneath is immediately usable
-      // and NEVER falsely killed or replaced with "Source Unavailable".
-      const revealMs = slowNet ? 9000 : 6000;
+      // Reveal the iframe after ~1.8s so the embed's own play UI is never hidden behind
+      // a dark curtain while slow third-party analytics/trackers finish loading.
+      overlayRevealTimerRef.current = setTimeout(() => {
+        if (activeSid !== sessionIdRef.current) return;
+        setIsOverlayVisible(false);
+      }, 1800);
+
+      // Surface a non-blocking "slow" recovery pill after 7s (10s on slow networks)
+      // if onLoad still hasn't fired, while keeping the live iframe mounted.
+      const slowPillMs = slowNet ? 10000 : 7000;
       spinnerRevealTimerRef.current = setTimeout(() => {
         if (activeSid !== sessionIdRef.current) return;
         if (statusRef.current === "connecting") {
+          setIsOverlayVisible(false);
           setStatus("slow");
         }
-      }, revealMs);
+      }, slowPillMs);
     },
     [clearTimers]
   );
@@ -245,18 +265,21 @@ export function useEmbedConnection({
 
       if (!enabledRef.current || !targetUrl) {
         setStatus("idle");
+        setIsOverlayVisible(false);
         setErrorMessage(null);
         return;
       }
 
       if (!isBrowserOnline()) {
         setStatus("offline");
+        setIsOverlayVisible(false);
         setErrorMessage("Your internet connection appears to be offline.");
         return;
       }
 
       setErrorMessage(null);
       setStatus("connecting");
+      setIsOverlayVisible(true);
       armSession(nextSid, targetUrl);
     },
     [clearTimers, armSession]
@@ -264,23 +287,26 @@ export function useEmbedConnection({
 
   // Clean isolated reset whenever sourceKey, primary url, or enabled changes.
   // On initial mount, keep sessionId=1 intact so the first <iframe> is NEVER aborted
-  // and remounted mid-handshake.
+  // and remounted mid-handshake. On subsequent changes, `shouldMountIframe` is gated
+  // on `syncedKey === currentKey` so Render N never mounts a doomed 1ms iframe before
+  // `startSession` commits the fresh sessionId.
   useEffect(() => {
-    const currentKey = `${sourceKey}::${url ?? ""}::${enabled}`;
     if (lastInitKeyRef.current === currentKey) {
+      setSyncedKey(currentKey);
       const targetUrl =
         mirrorUrlsRef.current[mirrorIndexRef.current % Math.max(mirrorUrlsRef.current.length, 1)] ||
         "";
       armSession(sessionIdRef.current, targetUrl);
     } else {
       lastInitKeyRef.current = currentKey;
+      setSyncedKey(currentKey);
       startSession(0, 0);
     }
     return () => {
       clearTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceKey, url, enabled]);
+  }, [currentKey]);
 
   // Respond to external reloadSignal increments cleanly without affecting future switches
   const lastReloadSignalRef = useRef(reloadSignal);
@@ -343,6 +369,10 @@ export function useEmbedConnection({
   const handleIframeLoad = useCallback(
     (e: React.SyntheticEvent<HTMLIFrameElement>) => {
       if (!enabledRef.current) return;
+      if (overlayRevealTimerRef.current) {
+        clearTimeout(overlayRevealTimerRef.current);
+        overlayRevealTimerRef.current = null;
+      }
       if (spinnerRevealTimerRef.current) {
         clearTimeout(spinnerRevealTimerRef.current);
         spinnerRevealTimerRef.current = null;
@@ -350,10 +380,12 @@ export function useEmbedConnection({
 
       if (!isBrowserOnline()) {
         setStatus("offline");
+        setIsOverlayVisible(false);
         setErrorMessage("Your internet connection appears to be offline.");
         return;
       }
 
+      setIsOverlayVisible(false);
       setStatus("ready");
       setErrorMessage(null);
       onCleanLoadRef.current?.(e.currentTarget);
@@ -410,7 +442,12 @@ export function useEmbedConnection({
   const reportPlaybackActive = useCallback(() => {
     setPlaybackWarning(null);
     setNetworkNotice(null);
+    setIsOverlayVisible(false);
     if (statusRef.current !== "ready") {
+      if (overlayRevealTimerRef.current) {
+        clearTimeout(overlayRevealTimerRef.current);
+        overlayRevealTimerRef.current = null;
+      }
       if (spinnerRevealTimerRef.current) {
         clearTimeout(spinnerRevealTimerRef.current);
         spinnerRevealTimerRef.current = null;
@@ -432,8 +469,11 @@ export function useEmbedConnection({
     }
   }, []);
 
+  const isSynced = syncedKey === currentKey;
+
   const shouldMountIframe = Boolean(
-    enabled &&
+    isSynced &&
+      enabled &&
       activeUrl &&
       status !== "idle" &&
       status !== "offline" &&
@@ -443,10 +483,11 @@ export function useEmbedConnection({
   const iframeKey = `${sourceKey}::${sessionId}::${attempt}::${mirrorIndex}`;
 
   return {
-    status,
+    status: isSynced ? status : enabled && url ? "connecting" : "idle",
     activeUrl,
     iframeKey,
     shouldMountIframe,
+    isOverlayVisible: isSynced ? isOverlayVisible : Boolean(enabled && url),
     attempt,
     errorMessage,
     networkNotice,

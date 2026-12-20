@@ -9,12 +9,12 @@ import { CinemaPlayer, type CinemaPlayerMetadata } from "@/components/player/Cin
 import { ServerOption } from "@/components/player/ServerSelectorModal";
 import { DrawerSeason } from "@/components/player/EpisodeDrawer";
 import { getStreamingSources, StreamingSource } from "@/lib/streaming-fetch";
-import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
+import { fetchSourceConfig, orderMovieSources, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
 import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
-import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
+import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins } from "@/lib/embed-warmup";
 
 interface Episode {
   id: number;
@@ -96,47 +96,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
 
   const sources = useMemo(() => {
     const base = getStreamingSources("tv", showId, seasonNumber, episodeNumber);
-    if (!sourceConfig || sourceConfig.length === 0) {
-      return base.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
-    }
-    const byType = new Map(base.map((s) => [s.type, s]));
-    const ordered: StreamingSource[] = [];
-    sourceConfig.forEach((entry) => {
-      const key = entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr" ? "vidbolt" : entry.key;
-      const src = byType.get(key);
-      if (src && !ordered.some((o) => o.type === src.type)) {
-        ordered.push({
-          ...src,
-          tag: entry.tag,
-          quality: (SOURCE_TAG_LABELS[entry.tag] as any) || src.quality,
-        });
-      }
-    });
-    base.forEach((s) => {
-      if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
-    });
-
-    // Guarantee EmbedMaster is Source 1, VidBolt is Source 2, and Vidy is Source 3
-    const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx > 0) {
-      const [em] = ordered.splice(emIdx, 1);
-      ordered.unshift(em);
-    }
-    const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
-      const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(1, 0, bolt);
-    }
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx !== -1 && vidyIdx !== 2) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.splice(2, 0, vidy);
-    }
-
-    return ordered.map((s, index) => ({
-      ...s,
-      name: `Source ${index + 1}`,
-    }));
+    return orderMovieSources(base, sourceConfig);
   }, [showId, seasonNumber, episodeNumber, sourceConfig]);
 
   // Dismiss any incoming navigation loader immediately upon watch page hydration
@@ -155,12 +115,14 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     };
   });
 
+  const [sourceResolved, setSourceResolved] = useState(false);
   const userSelectedTypeRef = useRef<string | null>(null);
   const [switchNonce, setSwitchNonce] = useState(0);
 
   // Reset per-show source selection override when navigating to a different show
   useEffect(() => {
     userSelectedTypeRef.current = null;
+    setSourceResolved(false);
   }, [showId]);
 
   useEffect(() => {
@@ -175,6 +137,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
               ? prev
               : pinned
           );
+          setSourceResolved(true);
           return;
         }
       }
@@ -217,6 +180,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
           ? prev
           : selected!
       );
+      setSourceResolved(true);
     }
   }, [sources, showId]);
 
@@ -271,7 +235,9 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
         }
         if (activeSeason?.episodes?.length) cache.set(seasonNumber, activeSeason.episodes);
 
-        // Preload all seasons summary for EpisodeDrawer
+        // Build drawer seasons list using only the active season + already-cached seasons.
+        // Remaining seasons are loaded lazily when the user opens the Episodes drawer so
+        // mount-time bandwidth is dedicated to video playback.
         if (activeShow?.seasons) {
           const drawerSeasons = activeShow.seasons.filter((s) => s.season_number > 0);
           const buildSeasons = (): DrawerSeason[] =>
@@ -282,28 +248,6 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
               episodes: cache.get(s.season_number) || [],
             }));
           setAllSeasonsData(buildSeasons());
-
-          // Fetch episode lists for the remaining seasons in the background
-          // (adjacent seasons first so prev/next season navigation works quickly).
-          const missing = drawerSeasons
-            .map((s) => s.season_number)
-            .filter((n) => !cache.has(n))
-            .sort((a, b) => Math.abs(a - seasonNumber) - Math.abs(b - seasonNumber));
-
-          const CONCURRENCY = 3;
-          let cursor = 0;
-          const worker = async () => {
-            while (!cancelled && cursor < missing.length) {
-              const n = missing[cursor++];
-              const data = await fetchJson<Season>(`/api/tmdb/tv/${showId}/season/${n}`).catch(() => null);
-              if (cancelled) return;
-              if (data?.episodes) {
-                cache.set(n, data.episodes);
-                setAllSeasonsData(buildSeasons());
-              }
-            }
-          };
-          await Promise.all(Array.from({ length: Math.min(CONCURRENCY, missing.length) }, worker));
         }
       } catch (err) {
         if (!cancelled && !show) {
@@ -318,6 +262,47 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     };
   }, [showId, seasonNumber, episodeNumber]);
 
+  const otherSeasonsLoadingRef = useRef(false);
+  const loadOtherSeasons = useCallback(() => {
+    if (otherSeasonsLoadingRef.current || !show?.seasons) return;
+    const cache = seasonEpisodesCacheRef.current.map;
+    const drawerSeasons = show.seasons.filter((s) => s.season_number > 0);
+    const missing = drawerSeasons
+      .map((s) => s.season_number)
+      .filter((n) => !cache.has(n))
+      .sort((a, b) => Math.abs(a - seasonNumber) - Math.abs(b - seasonNumber));
+
+    if (missing.length === 0) return;
+    otherSeasonsLoadingRef.current = true;
+    const targetShowId = showId;
+
+    const buildSeasons = (): DrawerSeason[] =>
+      drawerSeasons.map((s) => ({
+        id: s.id,
+        season_number: s.season_number,
+        name: s.name || `Season ${s.season_number}`,
+        episodes: cache.get(s.season_number) || [],
+      }));
+
+    const CONCURRENCY = 2;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < missing.length && seasonEpisodesCacheRef.current.showId === targetShowId) {
+        const n = missing[cursor++];
+        const data = await fetchJson<Season>(`/api/tmdb/tv/${targetShowId}/season/${n}`).catch(() => null);
+        if (seasonEpisodesCacheRef.current.showId !== targetShowId) return;
+        if (data?.episodes) {
+          cache.set(n, data.episodes);
+          setAllSeasonsData(buildSeasons());
+        }
+      }
+    };
+
+    void Promise.all(Array.from({ length: Math.min(CONCURRENCY, missing.length) }, worker)).finally(() => {
+      otherSeasonsLoadingRef.current = false;
+    });
+  }, [show, showId, seasonNumber]);
+
   const currentEpisodeData = useMemo(() => {
     return seasonData?.episodes?.find((e) => e.episode_number === episodeNumber);
   }, [seasonData, episodeNumber]);
@@ -329,11 +314,24 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     document.title = `Watch ${show.name} S${seasonNumber} E${episodeNumber} | Cine-Stream`;
   }, [show, seasonNumber, episodeNumber]);
 
+  // Deduplicate watch-history POSTs between handleSelectEpisode and the post-navigation effect
+  const lastHistoryPostRef = useRef<{ key: string; ts: number }>({ key: "", ts: 0 });
+
   // ── Reliably record watch history in Database and localStorage cache on every episode change ──
   useEffect(() => {
     if (!show || !showId) return;
 
     const numericShowId = Number(show.id || showId);
+    const epTitle = currentEpisodeData?.name || `Episode ${episodeNumber}`;
+    const historyKey = `tv:${numericShowId}:${seasonNumber}:${episodeNumber}:${epTitle}`;
+    if (
+      lastHistoryPostRef.current.key === historyKey &&
+      Date.now() - lastHistoryPostRef.current.ts < 10_000
+    ) {
+      return;
+    }
+    lastHistoryPostRef.current = { key: historyKey, ts: Date.now() };
+
     const payload = {
       mediaId: numericShowId,
       mediaType: "tv" as const,
@@ -342,7 +340,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
       backdropPath: show.backdrop_path ?? null,
       season: seasonNumber,
       episode: episodeNumber,
-      episodeName: currentEpisodeData?.name || `Episode ${episodeNumber}`,
+      episodeName: epTitle,
     };
 
     // 1. Optimistically update localStorage cache & SWR for Continue Watching with 0ms delay
@@ -472,6 +470,10 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
         } catch {}
 
         // Persist immediately with keepalive so navigating away never drops the new episode
+        lastHistoryPostRef.current = {
+          key: `tv:${numericShowId}:${newSeason}:${newEpisode}:${epTitle}`,
+          ts: Date.now(),
+        };
         fetch("/api/watch-history", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -490,14 +492,13 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
     [router, show, showId, sources, activeSource.type, allSeasonsData, seasonData]
   );
 
-  // Preconnect & pre-warm embed domains early for lightning-fast, reliable iframe startup
+  // Preconnect embed domains early (single idempotent pass)
   useEffect(() => {
     preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
-    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
 
   const posterUrl = show?.poster_path ? `https://image.tmdb.org/t/p/w500${show.poster_path}` : null;
-  const backdropUrl = show?.backdrop_path ? `https://image.tmdb.org/t/p/original${show.backdrop_path}` : null;
+  const backdropUrl = show?.backdrop_path ? `https://image.tmdb.org/t/p/w1280${show.backdrop_path}` : null;
   const year = show?.first_air_date ? show.first_air_date.slice(0, 4) : "";
   const rating = show?.vote_average ?? 0;
 
@@ -554,6 +555,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
         }}
         seasons={allSeasonsData}
         onSelectEpisode={handleSelectEpisode}
+        onOpenEpisodes={loadOtherSeasons}
       >
         <NativeHlsPlayer
           key={`${showId}-${seasonNumber}-${episodeNumber}-${activeSource.type}-${switchNonce}`}
@@ -561,7 +563,7 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
           mediaId={showId}
           season={seasonNumber}
           episode={episodeNumber}
-          fallbackIframeUrl={activeSource.url}
+          fallbackIframeUrl={sourceResolved ? activeSource.url : undefined}
           server={activeSource.type}
           title={`${show?.name || "CineStream"} S${seasonNumber}E${episodeNumber}`}
           poster={backdropUrl || posterUrl || undefined}

@@ -830,7 +830,7 @@ export function AnimePlayer({
                 ref={iframeRef}
                 src={connection.activeUrl}
                 className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share; microphone"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
                 title={`${animeTitle} - Episode ${episode}`}
@@ -839,10 +839,10 @@ export function AnimePlayer({
               />
             ) : null}
 
-            {connection.status === "connecting" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
-                <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+            {connection.isOverlayVisible && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+                <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...
                 </span>
               </div>

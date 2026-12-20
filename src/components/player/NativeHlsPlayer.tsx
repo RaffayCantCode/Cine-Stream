@@ -181,7 +181,19 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
 
   const [isClickUnlocked, setIsClickUnlocked] = useState(!isAnimePlaySource || autoUnlock);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const fullscreenSyncTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // Stabilize callback/config props via refs so parent re-renders never tear down HLS.js
+  const startProgressRef = useRef(startProgress);
+  startProgressRef.current = startProgress;
+  const autoPlayRef = useRef(autoPlay);
+  autoPlayRef.current = autoPlay;
+  const effectivePrimaryUrlRef = useRef("");
+  const onQualitiesLoadedRef = useRef(onQualitiesLoaded);
+  onQualitiesLoadedRef.current = onQualitiesLoaded;
+  const onSubtitlesLoadedRef = useRef(onSubtitlesLoaded);
+  onSubtitlesLoadedRef.current = onSubtitlesLoaded;
+  const onAudioTracksLoadedRef = useRef(onAudioTracksLoaded);
+  onAudioTracksLoadedRef.current = onAudioTracksLoaded;
 
   // Reset Click-to-Play lock ONLY when the actual source/media/episode identity changes
   const sourceIdentity = `${mediaType}:${mediaId ?? ""}:${season}:${episode}:${server}`;
@@ -210,6 +222,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     () => appendCustomSubtitleParam(fallbackIframeUrl || "", customSubtitle),
     [fallbackIframeUrl, customSubtitle]
   );
+  effectivePrimaryUrlRef.current = effectivePrimaryUrl;
 
   const effectiveAlternates = useMemo(() => {
     const list: string[] = [];
@@ -226,15 +239,6 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     return list;
   }, [alternateIframeUrls, customSubtitle, isAnimePlaySource, fallbackIframeUrl, mediaId, episode]);
 
-  const clearFullscreenSyncTimers = useCallback(() => {
-    for (const t of fullscreenSyncTimersRef.current) {
-      clearTimeout(t);
-    }
-    fullscreenSyncTimersRef.current = [];
-  }, []);
-
-  useEffect(() => clearFullscreenSyncTimers, [clearFullscreenSyncTimers]);
-
   // Track EmbedMaster / Iframe Playback State to Detect Internal "Next Episode" Clicks
   const hasEmbedBootedRef = useRef(false);
   const lastEmbedTimeRef = useRef(0);
@@ -242,7 +246,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
   const megaProbeRef = useRef({ hasDuration: false, hasProgress: false, receivedReply: false });
 
   const handleCleanIframeLoad = useCallback(
-    (iframe: HTMLIFrameElement) => {
+    (_iframe: HTMLIFrameElement) => {
       // If the embedded player had already booted and been playing this episode,
       // a subsequent top-level iframe load means the user clicked the source's
       // internal "Next episode" button. Advance Cine-Stream to stay in sync.
@@ -251,42 +255,9 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         lastEmbedTimeRef.current = 0;
         window.dispatchEvent(new CustomEvent("cinestream:iframe-next-episode"));
         if (onEnded) onEnded();
-        return;
-      }
-
-      clearFullscreenSyncTimers();
-      if (iframe?.contentWindow) {
-        const sendSync = () => {
-          if (iframeRef.current !== iframe || !iframe.contentWindow) return;
-          const doc = typeof document !== "undefined" ? (document as any) : {};
-          const isFull = Boolean(
-            doc.fullscreenElement ||
-              doc.webkitFullscreenElement ||
-              doc.mozFullScreenElement ||
-              doc.msFullscreenElement
-          );
-          try {
-            iframe.contentWindow.postMessage({ megaFullscreenState: isFull }, "*");
-            iframe.contentWindow.postMessage(JSON.stringify({ megaFullscreenState: isFull }), "*");
-            iframe.contentWindow.postMessage({ command: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-            iframe.contentWindow.postMessage(
-              JSON.stringify({ command: isFull ? "enterFullscreen" : "exitFullscreen" }),
-              "*"
-            );
-            iframe.contentWindow.postMessage({ type: isFull ? "enterFullscreen" : "exitFullscreen" }, "*");
-            iframe.contentWindow.postMessage(
-              { event: isFull ? "fullscreen_on" : "fullscreen_off" },
-              "*"
-            );
-          } catch {}
-        };
-        sendSync();
-        fullscreenSyncTimersRef.current = [300, 1000, 2500, 5000].map((ms) =>
-          setTimeout(sendSync, ms)
-        );
       }
     },
-    [mediaType, onEnded, clearFullscreenSyncTimers]
+    [mediaType, onEnded]
   );
 
   // Shared, race-free iframe connection lifecycle hook (zero false-alarm disconnects)
@@ -306,8 +277,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     lastEmbedTimeRef.current = 0;
     embedDurationRef.current = 0;
     megaProbeRef.current = { hasDuration: false, hasProgress: false, receivedReply: false };
-    clearFullscreenSyncTimers();
-  }, [sourceIdentity, effectivePrimaryUrl, clearFullscreenSyncTimers]);
+  }, [sourceIdentity, effectivePrimaryUrl]);
 
   // Passive MegaPlay bridge listener (never auto-reloads or kills a running/loading stream)
   useEffect(() => {
@@ -385,7 +355,10 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     let cancelled = false;
     let networkRecoveries = 0;
     let mediaRecoveries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let waitingForOnline = false;
     let onLoadedMetadata: (() => void) | null = null;
+    let onWindowOnline: (() => void) | null = null;
     setIsLoading(true);
     setError(null);
 
@@ -404,15 +377,85 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         if (HlsLib.isSupported()) {
           const hls = new HlsLib({
             enableWorker: true,
+            preferManagedMediaSource: true,
             lowLatencyMode: false,
-            backBufferLength: 90,
-            maxBufferLength: 60,
-            maxMaxBufferLength: 120,
+            startLevel: -1,
+            testBandwidth: true,
+            capLevelToPlayerSize: true,
+            abrEwmaDefaultEstimate: 250000,
+            abrBandWidthFactor: 0.8,
+            abrBandWidthUpFactor: 0.5,
+            maxStarvationDelay: 4,
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            backBufferLength: 15,
+            maxBufferHole: 0.3,
+            nudgeOffset: 0.1,
+            nudgeOnVideoHole: true,
+            fragLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10000,
+                maxLoadTimeMs: 60000,
+                timeoutRetry: {
+                  maxNumRetry: 4,
+                  retryDelayMs: 500,
+                  maxRetryDelayMs: 4000,
+                },
+                errorRetry: {
+                  maxNumRetry: 6,
+                  retryDelayMs: 1000,
+                  maxRetryDelayMs: 16000,
+                },
+              },
+            },
+            manifestLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10000,
+                maxLoadTimeMs: 20000,
+                timeoutRetry: {
+                  maxNumRetry: 3,
+                  retryDelayMs: 500,
+                  maxRetryDelayMs: 4000,
+                },
+                errorRetry: {
+                  maxNumRetry: 4,
+                  retryDelayMs: 1000,
+                  maxRetryDelayMs: 8000,
+                },
+              },
+            },
+            playlistLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10000,
+                maxLoadTimeMs: 20000,
+                timeoutRetry: {
+                  maxNumRetry: 3,
+                  retryDelayMs: 500,
+                  maxRetryDelayMs: 4000,
+                },
+                errorRetry: {
+                  maxNumRetry: 4,
+                  retryDelayMs: 1000,
+                  maxRetryDelayMs: 8000,
+                },
+              },
+            },
           });
 
           hlsRef.current = hls;
           hls.loadSource(streamUrl);
           hls.attachMedia(video);
+
+          // Resume loading immediately when connectivity returns instead of burning retries offline
+          onWindowOnline = () => {
+            if (cancelled || hlsRef.current !== hls) return;
+            if (waitingForOnline || networkRecoveries > 0) {
+              waitingForOnline = false;
+              networkRecoveries = 0;
+              hls.startLoad();
+            }
+          };
+          window.addEventListener("online", onWindowOnline);
 
           hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
             if (cancelled) return;
@@ -427,7 +470,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               bitrate: lvl.bitrate,
             }));
             setQualities(mappedQualities);
-            if (onQualitiesLoaded) onQualitiesLoaded(mappedQualities);
+            onQualitiesLoadedRef.current?.(mappedQualities);
 
             if (hls.audioTracks && hls.audioTracks.length > 0) {
               const mappedAudio: AudioTrack[] = hls.audioTracks.map((t, index) => ({
@@ -436,7 +479,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                 lang: t.lang || "und",
               }));
               setAudioTracks(mappedAudio);
-              if (onAudioTracksLoaded) onAudioTracksLoaded(mappedAudio);
+              onAudioTracksLoadedRef.current?.(mappedAudio);
             }
 
             if (hls.subtitleTracks && hls.subtitleTracks.length > 0) {
@@ -446,14 +489,14 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                 lang: s.lang || "und",
               }));
               setSubtitles((prev) => (prev.length > 0 ? prev : mappedSubs));
-              if (onSubtitlesLoaded) onSubtitlesLoaded(mappedSubs);
+              onSubtitlesLoadedRef.current?.(mappedSubs);
             }
 
-            if (startProgress > 0) {
-              video.currentTime = startProgress;
+            if (startProgressRef.current > 0) {
+              video.currentTime = startProgressRef.current;
             }
 
-            if (autoPlay) {
+            if (autoPlayRef.current) {
               video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
             }
           });
@@ -463,13 +506,29 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
             if (data.fatal) {
               switch (data.type) {
                 case HlsLib.ErrorTypes.NETWORK_ERROR:
+                  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+                    waitingForOnline = true;
+                    break;
+                  }
                   if (networkRecoveries < 3) {
+                    const attemptNum = networkRecoveries;
                     networkRecoveries += 1;
-                    hls.startLoad();
+                    const delayMs = Math.min(1000 * Math.pow(2, attemptNum), 4000);
+                    if (retryTimer) clearTimeout(retryTimer);
+                    retryTimer = setTimeout(() => {
+                      retryTimer = null;
+                      if (!cancelled && hlsRef.current === hls) {
+                        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+                          waitingForOnline = true;
+                        } else {
+                          hls.startLoad();
+                        }
+                      }
+                    }, delayMs);
                   } else {
                     hls.destroy();
                     hlsRef.current = null;
-                    if (effectivePrimaryUrl) {
+                    if (effectivePrimaryUrlRef.current) {
                       setUseIframeFallback(true);
                     } else {
                       setError("Network error while loading stream.");
@@ -478,13 +537,17 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                   }
                   break;
                 case HlsLib.ErrorTypes.MEDIA_ERROR:
-                  if (mediaRecoveries < 2) {
+                  if (mediaRecoveries === 0) {
                     mediaRecoveries += 1;
+                    hls.recoverMediaError();
+                  } else if (mediaRecoveries === 1) {
+                    mediaRecoveries += 1;
+                    hls.swapAudioCodec();
                     hls.recoverMediaError();
                   } else {
                     hls.destroy();
                     hlsRef.current = null;
-                    if (effectivePrimaryUrl) {
+                    if (effectivePrimaryUrlRef.current) {
                       setUseIframeFallback(true);
                     } else {
                       setError("Media decoding error during playback.");
@@ -495,7 +558,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                 default:
                   hls.destroy();
                   hlsRef.current = null;
-                  if (effectivePrimaryUrl) {
+                  if (effectivePrimaryUrlRef.current) {
                     setUseIframeFallback(true);
                   } else {
                     setError("Unable to play this stream.");
@@ -510,8 +573,10 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           onLoadedMetadata = () => {
             if (cancelled) return;
             setIsLoading(false);
-            if (startProgress > 0) video.currentTime = startProgress;
-            if (autoPlay) video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+            if (startProgressRef.current > 0) video.currentTime = startProgressRef.current;
+            if (autoPlayRef.current) {
+              video.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+            }
           };
           video.addEventListener("loadedmetadata", onLoadedMetadata);
         } else {
@@ -530,6 +595,13 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
 
     return () => {
       cancelled = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (onWindowOnline) {
+        window.removeEventListener("online", onWindowOnline);
+      }
       if (onLoadedMetadata && video) {
         video.removeEventListener("loadedmetadata", onLoadedMetadata);
       }
@@ -540,16 +612,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         hlsRef.current = null;
       }
     };
-  }, [
-    streamUrl,
-    useIframeFallback,
-    autoPlay,
-    startProgress,
-    effectivePrimaryUrl,
-    onQualitiesLoaded,
-    onSubtitlesLoaded,
-    onAudioTracksLoaded,
-  ]);
+  }, [streamUrl, useIframeFallback]);
 
   // ── Sync Playback Rate ──
   useEffect(() => {
@@ -744,6 +807,21 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
     connection.reportPlaybackWarning,
   ]);
 
+  // ── Fallback Iframe Mode (awaiting deterministic source resolution) ──
+  if (useIframeFallback && !effectivePrimaryUrl && !directSrc) {
+    return (
+      <div
+        className="absolute inset-0 w-full h-full bg-black flex flex-col items-center justify-center gap-2.5 overflow-hidden"
+        style={{ width: "100%", height: "100%" }}
+      >
+        <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+        <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+          Connecting to stream...
+        </span>
+      </div>
+    );
+  }
+
   // ── Fallback Iframe Mode ──
   if (useIframeFallback && effectivePrimaryUrl) {
     if (isAnimePlaySource && !isClickUnlocked) {
@@ -781,7 +859,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
       );
     }
 
-    const showLoadingOverlay = connection.status === "connecting";
+    const showLoadingOverlay = connection.isOverlayVisible;
 
     return (
       <div
@@ -876,11 +954,11 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               />
             ) : null}
 
-            {/* Primary Connecting Overlay */}
+            {/* Brief Non-Blocking Connecting State (auto-reveals after ~1.8s or onLoad) */}
             {showLoadingOverlay && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 pointer-events-none z-10">
-                <div className="w-10 h-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-                <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+                <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+                <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...
                 </span>
               </div>
@@ -891,7 +969,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-zinc-950/95 border border-white/15 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.9)] max-w-[calc(100%-2rem)]">
                 <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
                 <span className="text-xs font-semibold text-white/85 whitespace-nowrap">
-                  Still loading...
+                  Having trouble?
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button

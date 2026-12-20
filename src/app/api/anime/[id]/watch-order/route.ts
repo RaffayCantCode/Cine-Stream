@@ -18,13 +18,17 @@ const watchOrderCacheHeaders = {
   "Cloudflare-CDN-Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
 } as const;
 
+const noStoreHeaders = {
+  "Cache-Control": "private, no-store, max-age=0",
+} as const;
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
   if (!id) {
-    return Response.json({ success: true, data: { franchiseNodes: [] } }, { headers: watchOrderCacheHeaders });
+    return Response.json({ success: true, data: { franchiseNodes: [] } }, { headers: noStoreHeaders });
   }
 
   const { searchParams } = new URL(request.url);
@@ -159,15 +163,16 @@ export async function GET(
       if (tmdbId) FRANCHISE_GRAPH_CACHE.set(`tmdb-${tmdbId}`, entry);
     }
 
+    const hasNodes = Array.isArray(nodes) && nodes.length > 0;
     return Response.json({
       success: true,
       data: { franchiseNodes: nodes || [] },
-    }, { headers: watchOrderCacheHeaders });
+    }, { headers: hasNodes ? watchOrderCacheHeaders : noStoreHeaders });
   } catch (error) {
     console.error("[Watch Order API Route Error]:", error);
     return Response.json({
       success: true,
       data: { franchiseNodes: [] },
-    }, { headers: watchOrderCacheHeaders });
+    }, { headers: noStoreHeaders });
   }
 }

@@ -14,7 +14,7 @@ import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceConfigEntry, type Sour
 import type { SeasonInfo } from "@/lib/anime-fetch";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
-import { ANIME_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
+import { ANIME_EMBED_ORIGINS, preconnectEmbedOrigins } from "@/lib/embed-warmup";
 import { buildAnimeEmbedUrls } from "@/lib/anime-embed-urls";
 
 interface AnimeInfo {
@@ -74,11 +74,10 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   const [sourceConfig, setSourceConfig] = useState<SourceConfigEntry[] | null>(null);
 
   // Dismiss any incoming navigation loader immediately upon watch page hydration
-  // and preconnect/pre-warm all anime embed origins.
+  // and preconnect anime embed origins (single idempotent pass).
   useEffect(() => {
     declarePageReady();
     preconnectEmbedOrigins(ANIME_EMBED_ORIGINS);
-    prewarmEmbedOrigins(ANIME_EMBED_ORIGINS);
   }, []);
 
   // Load and listen to streaming source configuration
@@ -137,12 +136,14 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   }, [sourceConfig]);
 
   const [forcedSource, setForcedSource] = useState<string>("animeplay");
+  const [sourceResolved, setSourceResolved] = useState(false);
   const [switchNonce, setSwitchNonce] = useState(0);
   const userSelectedKeyRef = useRef<string | null>(null);
   usePageContentReady(!isLoading);
 
   useEffect(() => {
     userSelectedKeyRef.current = null;
+    setSourceResolved(false);
   }, [animeId]);
 
   // Restore current/preferred source from URL query param or sessionStorage (scoped to animeId)
@@ -153,6 +154,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
         const pinned = servers.find((s) => s.key === userSelectedKeyRef.current);
         if (pinned) {
           setForcedSource((prev) => (prev === pinned.key ? prev : pinned.key));
+          setSourceResolved(true);
           return;
         }
       }
@@ -193,6 +195,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
       const activeKey = resolvedKey || servers[0].key;
       setForcedSource((prev) => (prev === activeKey ? prev : activeKey));
+      setSourceResolved(true);
     }
   }, [servers, animeId]);
 
@@ -431,12 +434,24 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
   const ratingNum = anime?.rating ? parseFloat(anime.rating) : 0;
   const currentEpDetail = cappedEpisodes.find((e) => e.episodeNum === episodeNumber);
 
+  // Deduplicate watch-history POSTs between handleSelectEpisode and the post-navigation effect
+  const lastHistoryPostRef = useRef<{ key: string; ts: number }>({ key: "", ts: 0 });
+
   // ── Reliably record watch history in Database and localStorage cache on every episode change ──
   useEffect(() => {
     if (!anime || !animeId) return;
 
     const currentSeasonNum = anime.seasonNumber || 1;
     const numericId = Number(anime.id) || (anime.tmdbId ? Number(anime.tmdbId) : parseInt(animeId, 10) || 0);
+    const epTitle = currentEpDetail?.title || `Episode ${episodeNumber}`;
+    const historyKey = `anime:${numericId}:${currentSeasonNum}:${episodeNumber}:${epTitle}`;
+    if (
+      lastHistoryPostRef.current.key === historyKey &&
+      Date.now() - lastHistoryPostRef.current.ts < 10_000
+    ) {
+      return;
+    }
+    lastHistoryPostRef.current = { key: historyKey, ts: Date.now() };
 
     const payload = {
       mediaId: numericId,
@@ -446,7 +461,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
       backdropPath: anime.bannerImage ?? null,
       season: currentSeasonNum,
       episode: episodeNumber,
-      episodeName: currentEpDetail?.title || `Episode ${episodeNumber}`,
+      episodeName: epTitle,
     };
 
     // 1. Optimistically update localStorage cache & SWR for Continue Watching with 0ms delay
@@ -578,6 +593,10 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
         } catch {}
 
         // Persist immediately with keepalive so navigating away never drops the new episode
+        lastHistoryPostRef.current = {
+          key: `anime:${numericId}:${currentSeasonNum}:${newEp}:${epTitle}`,
+          ts: Date.now(),
+        };
         fetch("/api/watch-history", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -740,7 +759,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
           mediaType="anime"
           mediaId={animeId}
           episode={episodeNumber}
-          fallbackIframeUrl={activeIframeUrl}
+          fallbackIframeUrl={sourceResolved ? activeIframeUrl : undefined}
           alternateIframeUrls={activeAlternateUrls}
           server={forcedSource}
           autoUnlock={switchNonce > 0}

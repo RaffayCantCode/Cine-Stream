@@ -50,6 +50,7 @@ interface CinemaPlayerProps {
   onSelectServer: (server: ServerOption) => void;
   seasons?: DrawerSeason[];
   onSelectEpisode?: (season: number, episode: number) => void;
+  onOpenEpisodes?: () => void;
   isAnime?: boolean;
   onReloadSource?: () => void;
   children: ReactNode;
@@ -147,6 +148,7 @@ export function CinemaPlayer({
   onSelectServer,
   seasons,
   onSelectEpisode,
+  onOpenEpisodes,
   isAnime = false,
   onReloadSource,
   children,
@@ -374,16 +376,8 @@ export function CinemaPlayer({
     }
   }, []);
 
-  // Periodically handshake with iframes so embedded players bind to parent fullscreen
-  useEffect(() => {
-    broadcastFullscreenState();
-    const timers = [100, 300, 600, 1200, 2500, 5000, 8000].map((ms) =>
-      setTimeout(() => broadcastFullscreenState(), ms)
-    );
-    return () => {
-      timers.forEach(clearTimeout);
-    };
-  }, [broadcastFullscreenState, reloadKey, activeServer.key, activeServer.type]);
+  // Broadcast fullscreen state only when fullscreen actually changes (via handleFullscreenChange)
+  // or when an embedded player explicitly requests getFullscreenState — avoids spamming exitFullscreen on mount.
 
   // Synchronize source player and site controls fullscreen:
   // Intercept any fullscreen request from child video or iframe and redirect it to the cinema player container.
@@ -1115,7 +1109,11 @@ export function CinemaPlayer({
                     type="button"
                     onClick={() => {
                       cancelIslandTimers();
-                      setShowEpisodeCarousel((prev) => !prev);
+                      setShowEpisodeCarousel((prev) => {
+                        const next = !prev;
+                        if (next) onOpenEpisodes?.();
+                        return next;
+                      });
                       setShowServerMenu(false);
                     }}
                     className={`flex items-center gap-1.5 h-9 sm:h-8 px-3 sm:px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 touch-manipulation active:scale-95 ${

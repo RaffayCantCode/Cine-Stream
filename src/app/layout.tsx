@@ -165,7 +165,7 @@ export default function RootLayout({
             } catch(e) {}
           })();
           (function() {
-            var BUILD_VER = 'v34-static-cache-first';
+            var BUILD_VER = 'v39-public-api-cache';
             try {
               if (typeof localStorage !== 'undefined') {
                 var ver = localStorage.getItem('sv_build_ver');
@@ -174,7 +174,7 @@ export default function RootLayout({
                   if (typeof caches !== 'undefined') {
                     caches.keys().then(function(keys) {
                       keys.forEach(function(k) {
-                        if (k.indexOf('v34') === -1) {
+                        if (k.indexOf('v39') === -1) {
                           caches.delete(k);
                         }
                       });

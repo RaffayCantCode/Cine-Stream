@@ -60,6 +60,17 @@ export async function withEdgeCache(
     return response;
   }
 
+  // Never edge-cache responses explicitly marked non-cacheable, private, or bypassed
+  const producerCacheControl = (response.headers.get("Cache-Control") || "").toLowerCase();
+  const bypassHeader = response.headers.get("X-Cache-Bypass");
+  if (
+    bypassHeader === "1" ||
+    producerCacheControl.includes("no-store") ||
+    producerCacheControl.includes("private")
+  ) {
+    return response;
+  }
+
   const edgeTtl = Math.max(30, options.edgeTtlSeconds);
   const browserTtl =
     options.browserTtlSeconds ?? Math.min(Math.max(Math.floor(edgeTtl / 2), 60), 1800);

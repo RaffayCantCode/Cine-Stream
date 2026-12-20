@@ -1045,9 +1045,11 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   const effectiveError = settledMetaId === id ? error : null;
   const metaReady = Boolean(!isLoading && settledMetaId === id && anime);
   const episodesReady = Boolean(!episodesLoading && settledEpisodesId === id);
+  // Decouple hero/details reveal from episode grid so the page renders immediately once
+  // metadata + cover palette settle, while the episode section shows its inline skeleton.
   const isInitialLoadDone = Boolean(
     id &&
-      ((metaReady && episodesReady && paletteReady) ||
+      ((metaReady && paletteReady) ||
         effectiveError ||
         (anime && settledMetaId === id && (anime as any)?.isHidden))
   );
@@ -1920,18 +1922,6 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         };
       }
 
-      // Speculatively start fetching episodes for the current route/query seasonId
-      // in parallel with /meta so we break the sequential meta -> episodes waterfall.
-      const initialSearch = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      const speculativeSeasonId = initialSearch?.get("seasonId") || String(id);
-      const previewHints = getAnimePreview(id);
-      const earlyEpisodesPromise = !metaData && !cachedSeasonEps?.episodes?.length
-        ? loadSeasonEpisodes(speculativeSeasonId, false, {
-            seasonName: previewHints?.name,
-            totalEpisodes: previewHints?.totalEpisodes,
-          }).catch(() => {})
-        : null;
-
       if (!metaData) {
         try {
           metaData = await fetchJson<{ success: boolean; data: { anime: AnimeDetail; franchiseNodes?: FranchiseNode[]; openedSeasonId?: string; tmdbSeasonMap?: Record<string, number> } }>(
@@ -2071,23 +2061,22 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       });
 
       const resolvedSeasonId = String(targetSeason?.id || targetSeasonId);
-      const episodesPromise = (earlyEpisodesPromise && resolvedSeasonId === String(speculativeSeasonId))
-        ? earlyEpisodesPromise
-        : loadSeasonEpisodes(
-            resolvedSeasonId,
-            false,
-            {
-              tmdbId: targetSeason?.tmdbId,
-              tmdbSeason: targetSeason?.tmdbSeasonNumber,
-              episodeOffset: targetSeason?.episodeOffset,
-              seasonName: targetSeason?.name,
-              totalEpisodes: targetSeason?.totalEpisodes,
-              isUpcoming: Boolean((a as any).isUpcoming),
-              isUnavailable: Boolean((a as any).isUnavailable),
-            }
-          );
+      // Fire episode loading with authoritative meta hints without blocking hero/details reveal
+      void loadSeasonEpisodes(
+        resolvedSeasonId,
+        false,
+        {
+          tmdbId: targetSeason?.tmdbId,
+          tmdbSeason: targetSeason?.tmdbSeasonNumber,
+          episodeOffset: targetSeason?.episodeOffset,
+          seasonName: targetSeason?.name,
+          totalEpisodes: targetSeason?.totalEpisodes,
+          isUpcoming: Boolean((a as any).isUpcoming),
+          isUnavailable: Boolean((a as any).isUnavailable),
+        }
+      );
 
-      await Promise.all([episodesPromise, palettePromise]);
+      await palettePromise;
     };
 
     run().catch((e) => {
@@ -2111,18 +2100,24 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   }, [id]);
 
   // ── Watch order background hydration ─────────────────────────────────────
+  const watchOrderFetchedForRef = useRef<string | null>(null);
   useEffect(() => {
     // Wait for the authoritative meta first: firing the watch-order crawl in
     // parallel doubles AniList traffic (which can trip the circuit breaker) and
     // lets a franchise response overwrite the current anime's season bar.
     if (!id || !anime?.id) return;
 
+    const currentNodes = franchiseNodesRef.current;
     // Curated franchises from the meta response are already complete and exact.
-    if ((franchiseNodes || []).some(n => (n as any).curated)) return;
+    if ((currentNodes || []).some(n => (n as any).curated)) return;
+
+    const fetchKey = `${id}:${anime.id}`;
+    if (watchOrderFetchedForRef.current === fetchKey) return;
+    watchOrderFetchedForRef.current = fetchKey;
 
     let cancelled = false;
     const mem = FRANCHISE_CACHE.get(String(id));
-    if (mem && mem.length > franchiseNodes.length) {
+    if (mem && mem.length > currentNodes.length) {
       setFranchiseNodes(mem);
       return;
     }
@@ -2150,7 +2145,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
         if (nodes && nodes.length > 1) {
           // Reject a graph that doesn't actually contain the anime on screen.
           if (!belongsToCurrentAnime(nodes)) return;
-          if (nodes.length >= franchiseNodes.length) {
+          if (nodes.length >= franchiseNodesRef.current.length) {
             setFranchiseNodes(nodes);
           }
           for (const n of nodes) {
@@ -2162,16 +2157,21 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     };
     void runWatchOrder();
     return () => { cancelled = true; };
-  }, [id, anime?.id, animeTitle, franchiseNodes.length]);
+  }, [id, anime?.id, animeTitle]);
 
   // ── Recommendations ───────────────────────────────────────────────────────
+  const recsFetchedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!id || !anime) return;
+    if (!id || !anime?.id) return;
+    const targetId = anime.id || id;
+    const fetchKey = `${id}:${targetId}`;
+    if (recsFetchedForRef.current === fetchKey) return;
+    recsFetchedForRef.current = fetchKey;
+
     let active = true;
     setRecsLoading(true);
 
-    const targetId = anime.id || id;
-    const excludeIds = new Set([String(id), String(anime.id || ""), ...(franchiseNodes || []).map(n => String(n.id))]);
+    const excludeIds = new Set([String(id), String(anime.id || ""), ...(franchiseNodesRef.current || []).map(n => String(n.id))]);
     const genres = Array.isArray(anime.genres) ? anime.genres : [];
     const title = getSafeAnimeTitle(anime.name || (anime as any)?.title || "");
 
@@ -2229,7 +2229,8 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
     void runRecs();
 
     return () => { active = false; };
-  }, [anime?.id, anime?.name, anime?.genres, id, franchiseNodes.length, displayFormat]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anime?.id, id]);
 
   // ── URL param restoration (autoplay/episode) ──────────────────────────────
   useEffect(() => {

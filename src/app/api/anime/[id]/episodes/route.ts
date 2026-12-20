@@ -78,6 +78,7 @@ function cleanTitleForTmdbSearch(title: string): string {
 function parseSeasonAndOffsetFromTitle(title: string): { tmdbSeason: number | null; episodeOffset: number } {
   if (!title) return { tmdbSeason: null, episodeOffset: 0 };
   const lower = title.toLowerCase();
+  const isAttackOnTitan = /attack on titan|shingeki no kyojin/i.test(lower);
 
   let seasonNum: number | null = null;
   const seasonMatch =
@@ -86,7 +87,7 @@ function parseSeasonAndOffsetFromTitle(title: string): { tmdbSeason: number | nu
 
   if (seasonMatch && seasonMatch[1]) {
     seasonNum = parseInt(seasonMatch[1], 10) || null;
-  } else if (lower.includes("final season")) {
+  } else if (isAttackOnTitan && lower.includes("final season")) {
     seasonNum = 4;
   } else {
     const ordinals: Record<string, number> = {
@@ -114,16 +115,16 @@ function parseSeasonAndOffsetFromTitle(title: string): { tmdbSeason: number | nu
   const partMatch = lower.match(/(?:part|cour)\s*(\d+)/i);
   let partNum = partMatch && partMatch[1] ? parseInt(partMatch[1], 10) : 1;
 
-  if (!seasonMatch && !lower.includes("final season") && partMatch && partNum > 1) {
+  if (!seasonMatch && !(isAttackOnTitan && lower.includes("final season")) && partMatch && partNum > 1) {
     if (seasonNum === null) seasonNum = partNum;
     partNum = 1;
   }
 
   let episodeOffset = 0;
   if (partNum > 1 && seasonNum != null) {
-    if (seasonNum === 4 && partNum === 2) {
+    if (isAttackOnTitan && seasonNum === 4 && partNum === 2) {
       episodeOffset = 16;
-    } else if (seasonNum === 4 && partNum >= 3) {
+    } else if (isAttackOnTitan && seasonNum === 4 && partNum >= 3) {
       episodeOffset = partNum === 3 ? 28 : 29;
     } else {
       episodeOffset = (partNum - 1) * 12;
@@ -397,6 +398,10 @@ const animeCacheHeaders = {
   "Cloudflare-CDN-Cache-Control": "public, max-age=7200, stale-while-revalidate=86400",
 } as const;
 
+const noStoreHeaders = {
+  "Cache-Control": "private, no-store, max-age=0",
+} as const;
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -555,7 +560,7 @@ export async function GET(
         }
 
         if (!season) {
-          return Response.json({ success: true, data: { episodes: [], totalEpisodes: 0 } }, { headers: animeCacheHeaders });
+          return Response.json({ success: true, data: { episodes: [], totalEpisodes: 0 } }, { headers: noStoreHeaders });
         }
 
         const idx = meta.seasons ? meta.seasons.findIndex((s: any) => String(s.id) === String(season.id)) : -1;
@@ -1287,10 +1292,11 @@ export async function GET(
         seasonEps = cleanAndCapSeasonEpisodes(seasonEps, season, meta);
       }
 
+      const hasRealSeasonEps = seasonEps.length > 0 && seasonEps.some(episodeHasRealMetadata);
       return Response.json({
         success: true,
         data: { episodes: seasonEps, totalEpisodes: meta.totalEpisodes },
-      }, { headers: animeCacheHeaders });
+      }, { headers: hasRealSeasonEps ? animeCacheHeaders : noStoreHeaders });
     }
 
     // ── Default: fetch primary season's episodes (capped subrequests) ──────
@@ -1306,6 +1312,7 @@ export async function GET(
         malUrl: null,
         isFiller: false,
         releasedDate: null,
+        isPlaceholder: true,
         seasonNum: 1,
         seasonId: String(id),
         seasonName: "Season 1",
@@ -1314,7 +1321,7 @@ export async function GET(
       return Response.json({
         success: true,
         data: { episodes: fallbackEps, totalEpisodes: epCount },
-      }, { headers: animeCacheHeaders });
+      }, { headers: noStoreHeaders });
     }
 
     let episodes: any[] = [];
@@ -1420,21 +1427,24 @@ export async function GET(
     episodes = enrichEpisodeReleaseStatus(episodes, meta);
 
     const payloadData = { episodes, totalEpisodes: episodes.length };
-    if (EPISODES_CACHE.size > 300) {
-      const first = EPISODES_CACHE.keys().next().value;
-      if (first !== undefined) EPISODES_CACHE.delete(first);
+    const hasRealEpisodes = episodes.length > 0 && episodes.some(episodeHasRealMetadata);
+    if (hasRealEpisodes) {
+      if (EPISODES_CACHE.size > 300) {
+        const first = EPISODES_CACHE.keys().next().value;
+        if (first !== undefined) EPISODES_CACHE.delete(first);
+      }
+      EPISODES_CACHE.set(cacheKey, { data: payloadData, timestamp: Date.now() });
     }
-    EPISODES_CACHE.set(cacheKey, { data: payloadData, timestamp: Date.now() });
 
     return Response.json({
       success: true,
       data: payloadData,
-    }, { headers: animeCacheHeaders });
+    }, { headers: hasRealEpisodes ? animeCacheHeaders : noStoreHeaders });
   } catch (error) {
     console.error("[Anime Episodes Error]:", error);
     return Response.json(
       { error: "Failed to fetch episodes", success: false },
-      { status: 500, headers: animeCacheHeaders }
+      { status: 500, headers: noStoreHeaders }
     );
   }
 }

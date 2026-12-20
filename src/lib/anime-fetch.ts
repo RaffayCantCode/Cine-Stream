@@ -277,13 +277,20 @@ export async function anilistQuery(
         next: { revalidate } as any,
       });
 
-      if (res.status === 429 || res.status === 403 || res.status >= 500) {
-        recordPrimaryFailure();
+      if (res.status === 429) {
+        const retryAfterSec = parseInt(res.headers.get("retry-after") || "", 10);
+        const retryAfterMs = !isNaN(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : undefined;
+        recordPrimaryFailure("rate_limit", retryAfterMs);
+        return null;
+      }
+
+      if (res.status === 403 || res.status >= 500) {
+        recordPrimaryFailure("server_error");
         return null;
       }
 
       if (!res.ok) {
-        recordPrimaryFailure();
+        recordPrimaryFailure("server_error");
         return null;
       }
       const json = await res.json();
@@ -291,7 +298,7 @@ export async function anilistQuery(
       return json;
     } catch {
       if (attempt < maxRetries) { await new Promise(r => setTimeout(r, 250 * (attempt + 1))); continue; }
-      recordPrimaryFailure();
+      recordPrimaryFailure("timeout");
       return null;
     }
   }
@@ -462,10 +469,12 @@ export function parseSeasonNumberFromTitle(title: string): number | null {
     "sixth season": 6, "6th season": 6,
     "seventh season": 7, "7th season": 7,
     "eighth season": 8, "8th season": 8,
-    "final season": 4,
   };
   for (const [k, v] of Object.entries(ordinals)) {
     if (new RegExp(`\\b${k}\\b`, "i").test(lower)) return v;
+  }
+  if (/attack on titan|shingeki no kyojin/i.test(lower) && /\bfinal season\b/i.test(lower)) {
+    return 4;
   }
   const seasonShort = lower.match(/\bs([1-9][0-9]?)\b/);
   if (seasonShort) return parseInt(seasonShort[1], 10);

@@ -14,6 +14,11 @@ const cacheHeaders = {
   "Cloudflare-CDN-Cache-Control": "public, max-age=120",
 };
 
+const noStoreHeaders = {
+  "Cache-Control": "private, no-store, max-age=0",
+  "X-Cache-Bypass": "1",
+};
+
 export async function GET(request: NextRequest) {
   return withEdgeCache(request, { edgeTtlSeconds: 300, browserTtlSeconds: 180 }, async () => {
     const cached = getCachedStreamingSources();
@@ -31,10 +36,13 @@ export async function GET(request: NextRequest) {
 
     try {
       let rows: { category: string; sourceKey: string; position: number; tag: string }[] = [];
+      let dbFailed = false;
       try {
         const db = getDb();
         rows = await db.select().from(streamingSourceConfig);
-      } catch {}
+      } catch {
+        dbFailed = true;
+      }
 
       const forCategory = (category: SourceCategory) =>
         resolveSourceConfig(
@@ -46,6 +54,17 @@ export async function GET(request: NextRequest) {
         movie: forCategory("movie"),
         anime: forCategory("anime"),
       };
+
+      if (dbFailed) {
+        return NextResponse.json(
+          {
+            success: true,
+            data: payload,
+            degraded: true,
+          },
+          { headers: noStoreHeaders }
+        );
+      }
 
       setCachedStreamingSources(payload, 5 * 60 * 1000);
 
@@ -66,9 +85,10 @@ export async function GET(request: NextRequest) {
         {
           success: true,
           data: fallback,
+          degraded: true,
         },
         {
-          headers: cacheHeaders,
+          headers: noStoreHeaders,
         }
       );
     }

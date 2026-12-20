@@ -7,12 +7,12 @@ import { useSession } from "next-auth/react";
 import { CinemaPlayer, type CinemaPlayerMetadata } from "@/components/player/CinemaPlayer";
 import { ServerOption } from "@/components/player/ServerSelectorModal";
 import { getStreamingSources, StreamingSource } from "@/lib/streaming-fetch";
-import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
+import { fetchSourceConfig, orderMovieSources, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
 import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
 import { getSiteSettings } from "@/lib/user-settings";
-import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins, prewarmEmbedOrigins } from "@/lib/embed-warmup";
+import { MOVIE_TV_EMBED_ORIGINS, preconnectEmbedOrigins } from "@/lib/embed-warmup";
 
 interface Movie {
   id: number;
@@ -65,47 +65,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
 
   const sources = useMemo(() => {
     const base = getStreamingSources("movie", movieId);
-    if (!sourceConfig || sourceConfig.length === 0) {
-      return base.map((s, idx) => ({ ...s, name: `Source ${idx + 1}` }));
-    }
-    const byType = new Map(base.map((s) => [s.type, s]));
-    const ordered: StreamingSource[] = [];
-    sourceConfig.forEach((entry) => {
-      const key = entry.key === "vixsrc" || entry.key === "vidlove" || entry.key === "bingr" ? "vidbolt" : entry.key;
-      const src = byType.get(key);
-      if (src && !ordered.some((o) => o.type === src.type)) {
-        ordered.push({
-          ...src,
-          tag: entry.tag,
-          quality: (SOURCE_TAG_LABELS[entry.tag] as any) || src.quality,
-        });
-      }
-    });
-    base.forEach((s) => {
-      if (!ordered.some((o) => o.type === s.type)) ordered.push(s);
-    });
-
-    // Guarantee EmbedMaster is Source 1, VidBolt is Source 2, and Vidy is Source 3
-    const emIdx = ordered.findIndex((s) => s.type === "embedmaster");
-    if (emIdx > 0) {
-      const [em] = ordered.splice(emIdx, 1);
-      ordered.unshift(em);
-    }
-    const vidboltIdx = ordered.findIndex((s) => s.type === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
-      const [bolt] = ordered.splice(vidboltIdx, 1);
-      ordered.splice(1, 0, bolt);
-    }
-    const vidyIdx = ordered.findIndex((s) => s.type === "vidy");
-    if (vidyIdx !== -1 && vidyIdx !== 2) {
-      const [vidy] = ordered.splice(vidyIdx, 1);
-      ordered.splice(2, 0, vidy);
-    }
-
-    return ordered.map((s, index) => ({
-      ...s,
-      name: `Source ${index + 1}`,
-    }));
+    return orderMovieSources(base, sourceConfig);
   }, [movieId, sourceConfig]);
 
   // Dismiss any incoming navigation loader immediately upon watch page hydration
@@ -124,12 +84,14 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
     };
   });
 
+  const [sourceResolved, setSourceResolved] = useState(false);
   const userSelectedTypeRef = useRef<string | null>(null);
   const [switchNonce, setSwitchNonce] = useState(0);
 
   // Reset per-movie source selection override when navigating to a different movie
   useEffect(() => {
     userSelectedTypeRef.current = null;
+    setSourceResolved(false);
   }, [movieId]);
 
   useEffect(() => {
@@ -144,6 +106,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
               ? prev
               : pinned
           );
+          setSourceResolved(true);
           return;
         }
       }
@@ -186,6 +149,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
           ? prev
           : selected!
       );
+      setSourceResolved(true);
     }
   }, [sources, movieId]);
 
@@ -266,14 +230,13 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
     document.title = `Watch ${movie.title} | Cine-Stream`;
   }, [movie]);
 
-  // Preconnect & pre-warm embed domains early for lightning-fast, reliable iframe startup
+  // Preconnect embed domains early (single idempotent pass)
   useEffect(() => {
     preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
-    prewarmEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
 
   const posterUrl = movie?.poster_path ? `https://image.tmdb.org/t/p/w500${movie.poster_path}` : null;
-  const backdropUrl = movie?.backdrop_path ? `https://image.tmdb.org/t/p/original${movie.backdrop_path}` : null;
+  const backdropUrl = movie?.backdrop_path ? `https://image.tmdb.org/t/p/w1280${movie.backdrop_path}` : null;
   const year = movie?.release_date ? movie.release_date.slice(0, 4) : "";
   const rating = movie?.vote_average ?? 0;
 
@@ -330,7 +293,7 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
           key={`${movieId}-${activeSource.type}-${switchNonce}`}
           mediaType="movie"
           mediaId={movieId}
-          fallbackIframeUrl={activeSource.url}
+          fallbackIframeUrl={sourceResolved ? activeSource.url : undefined}
           server={activeSource.type}
           title={movie?.title || "CineStream"}
           poster={backdropUrl || posterUrl || undefined}
