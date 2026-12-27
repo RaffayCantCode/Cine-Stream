@@ -34,19 +34,19 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 4",
-    baseUrl: "https://vidbolt.xyz",
-    type: "vidbolt",
+    baseUrl: "https://player.cinezo.live",
+    type: "cinezo",
     quality: "Good",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://vidbolt.xyz",
+    healthCheckUrl: "https://player.cinezo.live",
   },
   {
     name: "Source 5",
-    baseUrl: "https://autoembed.me",
-    type: "autoembed",
+    baseUrl: "https://player.vidgold.net",
+    type: "vidgold",
     quality: "Ok",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://autoembed.me",
+    healthCheckUrl: "https://player.vidgold.net",
   },
   {
     name: "Source 6",
@@ -95,6 +95,17 @@ function buildEmbedUrl(
     case "vidora":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
       return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+
+    case "cinezo": {
+      const params =
+        "autoplay=true&poster=false&chromecast=false&servericon=true&setting=true&pip=true&font=Roboto&fontcolor=8B5CF6&fontsize=20&opacity=0.5&primarycolor=8B5CF6&secondarycolor=ffffff&iconcolor=ffffff";
+      if (type === "movie") return `${api.baseUrl}/embed/movie/${id}?${params}`;
+      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}?${params}`;
+    }
+
+    case "vidgold":
+      if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
+      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 
     case "embedmaster": {
       const baseEmbed =
@@ -175,8 +186,8 @@ export function getStreamingSources(
     vidy: "best",
     vidora: "best",
     embedmaster: "good",
-    vidbolt: "good",
-    autoembed: "ok",
+    cinezo: "good",
+    vidgold: "ok",
     vidsrc: "backup",
   };
   return STREAMING_APIS.map((api) => ({

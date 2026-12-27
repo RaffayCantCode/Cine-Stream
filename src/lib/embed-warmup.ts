@@ -18,7 +18,7 @@ export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
   "https://vidora.ac",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
-  "https://vidbolt.xyz",
+  "https://player.cinezo.live",
   "https://megaplay.buzz",
   "https://vidnest.fun",
 ];
@@ -37,8 +37,8 @@ export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [
   "https://vidora.ac",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
-  "https://vidbolt.xyz",
-  "https://autoembed.me",
+  "https://player.cinezo.live",
+  "https://player.vidgold.net",
   "https://vidsrc.sh",
 ];
 
