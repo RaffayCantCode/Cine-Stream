@@ -28,6 +28,36 @@ function getEdgeCache(): Cache | null {
   }
 }
 
+export async function purgeEdgeCacheUrl(url: string): Promise<boolean> {
+  const edgeCache = getEdgeCache();
+  if (!edgeCache) return false;
+  try {
+    return await edgeCache.delete(new Request(url, { method: "GET" }));
+  } catch {
+    return false;
+  }
+}
+
+export async function purgeEdgeCacheUrls(urls: string[]): Promise<{ attempted: number; deleted: number }> {
+  const edgeCache = getEdgeCache();
+  if (!edgeCache || urls.length === 0) {
+    return { attempted: urls.length, deleted: 0 };
+  }
+  const results = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        return await edgeCache.delete(new Request(url, { method: "GET" }));
+      } catch {
+        return false;
+      }
+    })
+  );
+  return {
+    attempted: urls.length,
+    deleted: results.filter(Boolean).length,
+  };
+}
+
 export async function withEdgeCache(
   request: Request,
   options: EdgeCacheOptions,

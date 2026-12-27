@@ -92,13 +92,13 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://api.ani.zip" />
 
         {/* Pre-warm DNS for primary streaming embed hosts */}
+        <link rel="dns-prefetch" href="https://www.vidy.st" />
+        <link rel="dns-prefetch" href="https://vidora.ac" />
         <link rel="dns-prefetch" href="https://embedmaster.link" />
         <link rel="dns-prefetch" href="https://embdmstrplayer.com" />
-        <link rel="dns-prefetch" href="https://www.vidy.st" />
+        <link rel="dns-prefetch" href="https://vidbolt.xyz" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
         <link rel="dns-prefetch" href="https://vidnest.fun" />
-        <link rel="dns-prefetch" href="https://vidbolt.xyz" />
-        <link rel="dns-prefetch" href="https://vidfast.vc" />
         <link rel="dns-prefetch" href="https://autoembed.me" />
         <link rel="dns-prefetch" href="https://vidsrc.sh" />
         <link rel="dns-prefetch" href="https://bingr.st" />

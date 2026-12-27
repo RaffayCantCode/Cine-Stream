@@ -273,6 +273,35 @@ export function clearFetchJsonCache(match?: string) {
 
 export function clearAllClientCaches(): void {
   clearFetchJsonCache();
+  if (typeof window === "undefined") return;
+
+  // Remove ephemeral site cache keys while preserving auth, settings, watchlist, and history.
+  const cachePrefixes = [
+    "cs_stream_sources_",
+    "cs_cache_",
+    "cinestream_cache_",
+    "cs_home_",
+    "cs_tmdb_",
+    "cs_anime_cache_",
+  ];
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && cachePrefixes.some((prefix) => key.startsWith(prefix))) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {}
+
+  // Clear Cache Storage (service worker / browser API caches) asynchronously.
+  if ("caches" in window && window.caches?.keys) {
+    window.caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((key) => window.caches.delete(key))))
+      .catch(() => {});
+  }
 }
 
 export function shuffleArray<T>(items: T[] | null | undefined): T[] {

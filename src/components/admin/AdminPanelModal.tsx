@@ -175,6 +175,7 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
   }>({ movie: [], anime: [] });
   const [streamingLoading, setStreamingLoading] = useState(false);
   const [streamingSaving, setStreamingSaving] = useState(false);
+  const [streamingDirty, setStreamingDirty] = useState(false);
   const [streamingDrag, setStreamingDrag] = useState<{ category: string; index: number } | null>(null);
 
   // ── Media Picker State (Used for Sections, Franchises, Spotlight) ──
@@ -196,14 +197,20 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
     setPurgingCache(true);
     try {
       const res = await fetch("/api/admin/purge-cache", { method: "POST" });
+      const json = await res.json().catch(() => ({}));
       clearAllClientCaches();
-      if (res.ok) {
-        showToast("success", "All server, CDN, and local caches purged successfully!");
+      clearSourceConfigCache();
+      try {
+        window.dispatchEvent(new CustomEvent("cinestream_streaming_sources_updated"));
+      } catch {}
+      if (res.ok && json.success !== false) {
+        showToast("success", json.message || "Site, edge, and browser caches purged!");
       } else {
-        showToast("error", "Failed to purge server caches.");
+        showToast("error", json.error || "Failed to purge server caches.");
       }
     } catch {
       clearAllClientCaches();
+      clearSourceConfigCache();
       showToast("error", "Error connecting to cache purge service.");
     } finally {
       setPurgingCache(false);
@@ -414,7 +421,10 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
       const res = await fetch("/api/admin/streaming", { cache: "no-store" });
       if (res.ok) {
         const json = await res.json();
-        if (json.success && json.config) setStreamingConfig(json.config);
+        if (json.success && json.config) {
+          setStreamingConfig(json.config);
+          setStreamingDirty(false);
+        }
       }
     } catch {} finally {
       setStreamingLoading(false);
@@ -438,6 +448,7 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
         } else {
           clearSourceConfigCache();
         }
+        setStreamingDirty(false);
         try {
           localStorage.setItem("cinestream_streaming_sources_updated", Date.now().toString());
           window.dispatchEvent(new CustomEvent("cinestream_streaming_sources_updated", { detail: json.config }));
@@ -472,6 +483,7 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
         } else {
           clearSourceConfigCache();
         }
+        setStreamingDirty(false);
         try {
           localStorage.setItem("cinestream_streaming_sources_updated", Date.now().toString());
           window.dispatchEvent(new CustomEvent("cinestream_streaming_sources_updated", { detail: finalConfig }));
@@ -489,13 +501,15 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
 
   // Move a source within a category
   const moveStreamingSource = useCallback((category: "movie" | "anime", from: number, to: number) => {
+    if (from === to) return;
     setStreamingConfig((prev) => {
       const list = [...(prev[category] || [])];
-      if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return prev;
+      if (from < 0 || from >= list.length || to < 0 || to >= list.length) return prev;
       const [moved] = list.splice(from, 1);
       list.splice(to, 0, moved);
       return { ...prev, [category]: list };
     });
+    setStreamingDirty(true);
   }, []);
 
   // Update a source tag within a category
@@ -506,6 +520,7 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
       list[index] = { ...list[index], tag };
       return { ...prev, [category]: list };
     });
+    setStreamingDirty(true);
   }, []);
 
   // Load data when active tab changes
@@ -810,7 +825,8 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
               type="button"
               onClick={() => {
                 clearAllClientCaches();
-                showToast("success", "Browser memory cache cleared.");
+                clearSourceConfigCache();
+                showToast("success", "Browser memory & site caches cleared.");
               }}
               className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors border border-zinc-700/70 cursor-pointer"
             >
@@ -3945,9 +3961,23 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
       vidbolt: "VidBolt",
       bingr: "Binge",
       vidy: "Vidy",
+      vidora: "Vidora",
       vidlink: "Vidlink",
       autoembed: "AutoEmbed",
       "123embed": "123Embed",
+    };
+
+    const SOURCE_HOSTS: Record<string, string> = {
+      vidy: "vidy.st",
+      vidora: "vidora.ac",
+      embedmaster: "embedmaster.link",
+      vidbolt: "vidbolt.xyz",
+      autoembed: "autoembed.me",
+      vidsrc: "vidsrc.sh",
+      animeplay: "megaplay.buzz",
+      vidnest: "vidnest.fun",
+      animepahe: "animepahe",
+      bingr: "bingr.st",
     };
 
     const renderCategory = (category: "movie" | "anime", title: string, description: string) => {
@@ -3982,22 +4012,40 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
                     moveStreamingSource(category, streamingDrag.index, index);
                     setStreamingDrag(null);
                   }}
-                  className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all ${
+                  className={`flex items-center gap-2 p-2 rounded-xl border transition-all ${
                     streamingDrag?.category === category && streamingDrag.index === index
                       ? "bg-sky-500/10 border-sky-500/60 opacity-60"
+                      : index === 0
+                      ? "bg-emerald-500/[0.04] border-emerald-500/30 hover:border-emerald-500/50"
                       : "bg-zinc-950/40 border-zinc-800 hover:border-zinc-700"
                   }`}
                 >
                   <GripVertical className="w-4 h-4 text-zinc-500 shrink-0 cursor-grab active:cursor-grabbing hidden sm:block" />
 
-                  <span className="w-6 h-6 shrink-0 flex items-center justify-center rounded-lg bg-zinc-800 text-[10px] font-mono text-zinc-400">
-                    {index + 1}
-                  </span>
+                  <select
+                    value={index}
+                    onChange={(e) => moveStreamingSource(category, index, Number(e.target.value))}
+                    aria-label={`Set position for ${SOURCE_LABELS[entry.key] || entry.key}`}
+                    title="Jump to slot"
+                    className="w-11 shrink-0 px-1 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-[10px] font-mono font-semibold text-zinc-200 text-center cursor-pointer focus:outline-none focus:border-zinc-500"
+                  >
+                    {list.map((_, slotIdx) => (
+                      <option key={slotIdx} value={slotIdx}>#{slotIdx + 1}</option>
+                    ))}
+                  </select>
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-zinc-200 truncate">{SOURCE_LABELS[entry.key] || entry.key}</span>
+                      {index === 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-bold uppercase tracking-wider text-emerald-300 shrink-0">
+                          Primary
+                        </span>
+                      )}
                     </div>
+                    {SOURCE_HOSTS[entry.key] && (
+                      <p className="text-[10px] font-mono text-zinc-500 truncate">{SOURCE_HOSTS[entry.key]}</p>
+                    )}
                   </div>
 
                   <select
@@ -4011,6 +4059,17 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
                   </select>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => moveStreamingSource(category, index, 0)}
+                        className="px-1.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/20 text-[10px] font-bold cursor-pointer transition-colors"
+                        title="Move to Source #1 (Primary)"
+                        aria-label={`Make ${SOURCE_LABELS[entry.key] || entry.key} primary source`}
+                      >
+                        #1
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={index === 0}
@@ -4043,7 +4102,7 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h3 className="text-sm font-bold text-white">Streaming Sources</h3>
-            <p className="text-xs text-zinc-400">Reorder and tag playback sources. Saves apply to new page loads without interrupting active viewers.</p>
+            <p className="text-xs text-zinc-400">Reorder and tag playback sources. Saves immediately purge server & edge caches.</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -4066,16 +4125,20 @@ export const AdminPanelModal = memo(function AdminPanelModal({ isOpen, onClose, 
             <button
               type="button"
               onClick={saveStreaming}
-              disabled={streamingSaving}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-semibold cursor-pointer border border-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              disabled={streamingSaving || !streamingDirty}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                streamingDirty
+                  ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/50 ring-1 ring-emerald-500/30"
+                  : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/20"
+              }`}
             >
               {streamingSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              <span>{streamingSaving ? "Saving..." : "Save Order"}</span>
+              <span>{streamingSaving ? "Saving..." : streamingDirty ? "Save Changes" : "Saved"}</span>
             </button>
           </div>
         </div>
 
-        <p className="text-[10px] text-zinc-500 font-mono">*Drag items or use the arrow buttons to reorder. Use the dropdown to set a status tag for each source.</p>
+        <p className="text-[10px] text-zinc-500 font-mono">*Click #1 to instantly promote a source, use the slot dropdown (#1–#6) or drag/arrows to reorder, and pick any tag.</p>
 
         {streamingLoading ? (
           <div className="py-12 text-center text-xs text-zinc-500">

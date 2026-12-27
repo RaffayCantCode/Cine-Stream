@@ -9,9 +9,9 @@ import { getCachedStreamingSources, setCachedStreamingSources } from "@/lib/serv
 import { withEdgeCache } from "@/lib/edge-cache";
 
 const cacheHeaders = {
-  "Cache-Control": "public, max-age=60, s-maxage=120, stale-while-revalidate=300",
-  "CDN-Cache-Control": "public, max-age=120",
-  "Cloudflare-CDN-Cache-Control": "public, max-age=120",
+  "Cache-Control": "public, max-age=30, s-maxage=60, stale-while-revalidate=120",
+  "CDN-Cache-Control": "public, max-age=60",
+  "Cloudflare-CDN-Cache-Control": "public, max-age=60",
 };
 
 const noStoreHeaders = {
@@ -20,7 +20,7 @@ const noStoreHeaders = {
 };
 
 export async function GET(request: NextRequest) {
-  return withEdgeCache(request, { edgeTtlSeconds: 300, browserTtlSeconds: 180 }, async () => {
+  return withEdgeCache(request, { edgeTtlSeconds: 60, browserTtlSeconds: 30 }, async () => {
     const cached = getCachedStreamingSources();
     if (cached) {
       return NextResponse.json(

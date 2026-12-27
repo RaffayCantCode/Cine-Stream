@@ -14,10 +14,11 @@
  */
 
 export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
+  "https://www.vidy.st",
+  "https://vidora.ac",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
   "https://vidbolt.xyz",
-  "https://www.vidy.st",
   "https://megaplay.buzz",
   "https://vidnest.fun",
 ];
@@ -32,11 +33,11 @@ export const ANIME_EMBED_ORIGINS: readonly string[] = [
 ];
 
 export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [
+  "https://www.vidy.st",
+  "https://vidora.ac",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
   "https://vidbolt.xyz",
-  "https://www.vidy.st",
-  "https://vidfast.vc",
   "https://autoembed.me",
   "https://vidsrc.sh",
 ];

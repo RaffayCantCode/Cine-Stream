@@ -105,7 +105,7 @@ export function VideoPlayer({
       const match = sources.find((s) => s.type === forcedSource || s.name === forcedSource);
       if (match) return match.type;
     }
-    return sources[0]?.type || "embedmaster";
+    return sources[0]?.type || "vidy";
   });
   const [prefResolved, setPrefResolved] = useState<boolean>(
     () => type !== "tv" || Boolean(forcedSource)

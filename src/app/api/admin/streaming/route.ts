@@ -65,14 +65,14 @@ export async function POST(request: NextRequest) {
         const e = entry as Record<string, unknown>;
         const key = typeof e.key === "string" ? e.key : "";
         if (!key || seen.has(key) || !baseKeys.includes(key)) return;
-        const tag = isSourceTag(e.tag) ? e.tag : (defaults[key] ?? "unknown");
+        const tag = isSourceTag(e.tag) ? e.tag : (defaults[key] ?? "good");
         seen.add(key);
         entries.push({ category, sourceKey: key, position: index, tag });
       });
 
       baseKeys.forEach((key) => {
         if (seen.has(key)) return;
-        entries.push({ category, sourceKey: key, position: entries.length, tag: defaults[key] ?? "unknown" });
+        entries.push({ category, sourceKey: key, position: entries.length, tag: defaults[key] ?? "good" });
       });
 
       if (entries.length === 0) continue;
@@ -101,7 +101,9 @@ export async function POST(request: NextRequest) {
 
     const rows = await auth.db.select().from(streamingSourceConfig);
     const { invalidateStreamingSourcesCache } = await import("@/lib/server-cache");
+    const { purgeEdgeCacheUrl } = await import("@/lib/edge-cache");
     invalidateStreamingSourcesCache();
+    await purgeEdgeCacheUrl(new URL("/api/stream/sources", request.url).toString());
     return NextResponse.json({ success: true, config: effectiveConfig(rows) });
   } catch (error) {
     console.error("[Admin Streaming API] POST Error:", error);
@@ -109,7 +111,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
   const auth = await verifyAdminSession();
   if (auth.error || !auth.db) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -118,7 +120,9 @@ export async function DELETE() {
   try {
     await auth.db.delete(streamingSourceConfig);
     const { invalidateStreamingSourcesCache } = await import("@/lib/server-cache");
+    const { purgeEdgeCacheUrl } = await import("@/lib/edge-cache");
     invalidateStreamingSourcesCache();
+    await purgeEdgeCacheUrl(new URL("/api/stream/sources", request.url).toString());
     return NextResponse.json({ success: true, config: effectiveConfig([]) });
   } catch (error) {
     console.error("[Admin Streaming API] DELETE Error:", error);

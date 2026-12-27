@@ -10,22 +10,6 @@ interface StreamingAPIConfig {
 const STREAMING_APIS: StreamingAPIConfig[] = [
   {
     name: "Source 1",
-    baseUrl: "https://embedmaster.link",
-    type: "embedmaster",
-    quality: "Best",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://embedmaster.link",
-  },
-  {
-    name: "Source 2",
-    baseUrl: "https://vidbolt.xyz",
-    type: "vidbolt",
-    quality: "Good",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://vidbolt.xyz",
-  },
-  {
-    name: "Source 3",
     baseUrl: "https://www.vidy.st",
     type: "vidy",
     quality: "Best",
@@ -33,12 +17,28 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
     healthCheckUrl: "https://www.vidy.st",
   },
   {
-    name: "Source 4",
-    baseUrl: "https://vidfast.vc",
-    type: "vidrift",
+    name: "Source 2",
+    baseUrl: "https://vidora.ac",
+    type: "vidora",
+    quality: "Best",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://vidora.ac",
+  },
+  {
+    name: "Source 3",
+    baseUrl: "https://embedmaster.link",
+    type: "embedmaster",
     quality: "Good",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://vidfast.vc",
+    healthCheckUrl: "https://embedmaster.link",
+  },
+  {
+    name: "Source 4",
+    baseUrl: "https://vidbolt.xyz",
+    type: "vidbolt",
+    quality: "Good",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://vidbolt.xyz",
   },
   {
     name: "Source 5",
@@ -91,6 +91,10 @@ function buildEmbedUrl(
     case "vidy":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
       return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisode=false&episodeSelector=false&autoplayNextEpisode=false`;
+
+    case "vidora":
+      if (type === "movie") return `${api.baseUrl}/movie/${id}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 
     case "embedmaster": {
       const baseEmbed =
@@ -168,10 +172,10 @@ export function getStreamingSources(
   subtitles?: CustomSubtitleOption[]
 ): StreamingSource[] {
   const defaultMovieTags: Record<string, string> = {
-    embedmaster: "best",
     vidy: "best",
+    vidora: "best",
+    embedmaster: "good",
     vidbolt: "good",
-    vidrift: "good",
     autoembed: "ok",
     vidsrc: "backup",
   };
@@ -187,8 +191,8 @@ export function getStreamingSources(
 
 export function getFallbackEmbedUrl(type: "movie" | "tv", id: number | string, season?: number, episode?: number): string {
   return type === "movie"
-    ? `https://embedmaster.link/${EMBEDMASTER_PLAYER_ID}/movie/${id}`
-    : `https://embedmaster.link/${EMBEDMASTER_PLAYER_ID}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+    ? `https://www.vidy.st/movie/${id}`
+    : `https://www.vidy.st/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisode=false&episodeSelector=false&autoplayNextEpisode=false`;
 }
 
 export async function checkSourceHealth(): Promise<Record<string, { status: "online" | "offline"; latency?: number }>> {

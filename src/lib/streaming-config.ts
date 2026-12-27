@@ -50,13 +50,13 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidnest", "animepahe",
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (embedmaster), 2=good (vidbolt), 3=best (vidy), 4=good (vidrift), 5=ok (autoembed), 6=backup (vidsrc).
+// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (embedmaster), 4=good (vidbolt), 5=ok (autoembed), 6=backup (vidsrc).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
-    embedmaster: "best",
     vidy: "best",
+    vidora: "best",
+    embedmaster: "good",
     vidbolt: "good",
-    vidrift: "good",
     autoembed: "ok",
     vidsrc: "backup",
   },
@@ -97,9 +97,9 @@ export function resolveSourceConfig(
   });
 
   if (category === "movie") {
-    const hasExplicitVidy = byKey.has("vidy");
-    if (!hasExplicitVidy) {
-      // Legacy DB rows predating Vidy — enforce new default order & tags cleanly
+    const hasExplicitVidora = byKey.has("vidora");
+    if (!hasExplicitVidora) {
+      // Legacy DB rows predating Vidora — enforce new default order & tags cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -108,24 +108,6 @@ export function resolveSourceConfig(
   }
 
   entries.sort((a, b) => a.position - b.position);
-
-  if (category === "movie") {
-    const emIdx = entries.findIndex((e) => e.key === "embedmaster");
-    if (emIdx > 0) {
-      const [em] = entries.splice(emIdx, 1);
-      entries.unshift(em);
-    }
-    const vidboltIdx = entries.findIndex((e) => e.key === "vidbolt");
-    if (vidboltIdx !== -1 && vidboltIdx !== 1) {
-      const [bolt] = entries.splice(vidboltIdx, 1);
-      entries.splice(1, 0, bolt);
-    }
-    const vidyIdx = entries.findIndex((e) => e.key === "vidy");
-    if (vidyIdx !== -1 && vidyIdx !== 2) {
-      const [vidy] = entries.splice(vidyIdx, 1);
-      entries.splice(2, 0, vidy);
-    }
-  }
 
   return entries.map(({ key, tag }) => ({ key, tag }));
 }
@@ -173,8 +155,8 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v2";
-const SOURCE_CONFIG_TTL_MS = 10 * 60_000; // 10 minutes
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v4";
+const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes so admin source changes propagate quickly
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;
 
