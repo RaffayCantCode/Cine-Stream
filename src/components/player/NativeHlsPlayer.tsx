@@ -77,13 +77,21 @@ function appendCustomSubtitleParam(
   url: string,
   customSubtitle?: { url: string; label: string; lang?: string } | null
 ): string {
-  if (!url || !url.includes("embedmaster.link/") || !customSubtitle?.url) {
+  if (!url || !customSubtitle?.url) {
     return url;
   }
   const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}sub_url[]=${encodeURIComponent(customSubtitle.url)}&sub_label[]=${encodeURIComponent(
-    customSubtitle.label || "Custom Subtitle"
-  )}`;
+  if (url.includes("embedmaster.link/")) {
+    return `${url}${sep}sub_url[]=${encodeURIComponent(customSubtitle.url)}&sub_label[]=${encodeURIComponent(
+      customSubtitle.label || "Custom Subtitle"
+    )}`;
+  }
+  if (url.includes("vidora.ac/")) {
+    return `${url}${sep}sub_url=${encodeURIComponent(customSubtitle.url)}&sub_label=${encodeURIComponent(
+      customSubtitle.label || "External Subtitle"
+    )}`;
+  }
+  return url;
 }
 
 function buildMegaPlayAlternates(

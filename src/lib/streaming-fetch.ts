@@ -78,6 +78,15 @@ function appendEmbedMasterSubtitles(embedUrl: string, subtitles?: CustomSubtitle
   return `${embedUrl}${embedUrl.includes("?") ? "&" : "?"}${params}`;
 }
 
+function appendVidoraSubtitles(embedUrl: string, subtitles?: CustomSubtitleOption[]): string {
+  if (!subtitles || subtitles.length === 0) return embedUrl;
+  const sub = subtitles.find((item) => Boolean(item?.url));
+  if (!sub) return embedUrl;
+  const sep = embedUrl.includes("?") ? "&" : "?";
+  const label = encodeURIComponent(sub.label || "External Subtitle");
+  return `${embedUrl}${sep}sub_url=${encodeURIComponent(sub.url)}&sub_label=${label}`;
+}
+
 function buildEmbedUrl(
   api: StreamingAPIConfig,
   type: "movie" | "tv",
@@ -92,9 +101,13 @@ function buildEmbedUrl(
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
       return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisode=false&episodeSelector=false&autoplayNextEpisode=false`;
 
-    case "vidora":
-      if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?autonextepisode=false`;
+    case "vidora": {
+      const baseEmbed =
+        type === "movie"
+          ? `${api.baseUrl}/movie/${id}`
+          : `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextbutton=false&autonextepisode=false`;
+      return appendVidoraSubtitles(baseEmbed, subtitles);
+    }
 
     case "cinezo": {
       const params =
