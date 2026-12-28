@@ -25,11 +25,11 @@ export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
 
 export const ANIME_EMBED_ORIGINS: readonly string[] = [
   "https://megaplay.buzz",
+  "https://vidora.ac",
+  "https://bingr.st",
   "https://vidnest.fun",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
-  "https://vidsrc.sh",
-  "https://bingr.st",
 ];
 
 export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [

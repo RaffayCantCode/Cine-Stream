@@ -35,6 +35,7 @@ interface ProviderSource {
   name: string;
   provider:
     | "animeplay"
+    | "vidora"
     | "vidnest"
     | "embedmaster"
     | "vixsrc"
@@ -77,11 +78,11 @@ interface AnimePlayerProps {
 
 const PROVIDERS: ProviderSource[] = [
   { name: "Source 1", provider: "animeplay", color: "from-[#4B5694]/30 to-[#7288AE]/20", quality: "recommended" },
-  { name: "Source 2", provider: "vidnest", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "best" },
-  { name: "Source 3", provider: "animepahe", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "good" },
-  { name: "Source 4", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "good" },
-  { name: "Source 5", provider: "vidsrc", color: "from-[#8b5cf6]/30 to-[#a78bfa]/20", quality: "stable" },
-  { name: "Binge", provider: "bingr", color: "from-[#f59e0b]/30 to-[#fbbf24]/20", quality: "backup" },
+  { name: "Source 2", provider: "vidora", color: "from-[#8b5cf6]/30 to-[#a78bfa]/20", quality: "best" },
+  { name: "Source 3", provider: "bingr", color: "from-[#f59e0b]/30 to-[#fbbf24]/20", quality: "good" },
+  { name: "Source 4", provider: "vidnest", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "best" },
+  { name: "Source 5", provider: "animepahe", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "good" },
+  { name: "Source 6", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "good" },
 ];
 
 const QUALITY_STYLES: Record<string, string> = {

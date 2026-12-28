@@ -47,11 +47,11 @@ interface WatchAnimeClientProps {
 
 const DEFAULT_ANIME_SERVERS: ServerOption[] = [
   { key: "animeplay", name: "Source 1", type: "animeplay", quality: "Recommended", tag: "recommended" },
-  { key: "vidnest",   name: "Source 2", type: "vidnest",   quality: "Best",        tag: "best" },
-  { key: "animepahe", name: "Source 3", type: "animepahe", quality: "Good",        tag: "good" },
-  { key: "embedmaster", name: "Source 4", type: "embedmaster", quality: "Good",    tag: "good" },
-  { key: "vidsrc",    name: "Source 5", type: "vidsrc",    quality: "Stable",      tag: "stable" },
-  { key: "bingr",     name: "Binge",    type: "bingr",     quality: "Backup",      tag: "backup" },
+  { key: "vidora",    name: "Source 2", type: "vidora",    quality: "Best",        tag: "best" },
+  { key: "bingr",     name: "Source 3", type: "bingr",     quality: "Good",        tag: "good" },
+  { key: "vidnest",   name: "Source 4", type: "vidnest",   quality: "Best",        tag: "best" },
+  { key: "animepahe", name: "Source 5", type: "animepahe", quality: "Good",        tag: "good" },
+  { key: "embedmaster", name: "Source 6", type: "embedmaster", quality: "Good",    tag: "good" },
 ];
 
 export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeClientProps) {
@@ -161,6 +161,13 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
       const urlParams = new URLSearchParams(window.location.search);
       const sourceParam = urlParams.get("source");
+      if (sourceParam) {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete("source");
+          window.history.replaceState(null, "", cleanUrl.toString());
+        } catch {}
+      }
       // Clean up legacy global preference so new entries start fresh on Source 1
       try {
         sessionStorage.removeItem("cinestream_anime_source");
@@ -207,8 +214,10 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
       try {
         sessionStorage.setItem(`cinestream_anime_source_${animeId}`, srvKey);
         const url = new URL(window.location.href);
-        url.searchParams.set("source", srvKey);
-        window.history.replaceState(null, "", url.toString());
+        if (url.searchParams.has("source")) {
+          url.searchParams.delete("source");
+          window.history.replaceState(null, "", url.toString());
+        }
       } catch {}
     }
   }, [animeId]);
@@ -609,7 +618,7 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
           })
           .catch(() => {});
       }
-      router.push(`/watch/anime/${animeId}/${newEp}?source=${encodeURIComponent(forcedSource)}`);
+      router.push(`/watch/anime/${animeId}/${newEp}`);
     },
     [router, animeId, anime, forcedSource, cappedEpisodes]
   );

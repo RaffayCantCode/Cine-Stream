@@ -45,7 +45,7 @@ export interface SourceConfigEntry {
 
 // Default source order for anime (movies/TV order is derived from STREAMING_APIS
 // in streaming-fetch.ts via getDefaultMovieOrder). Keep in sync with the
-export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidnest", "animepahe", "embedmaster", "vidsrc", "bingr"];
+export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidora", "bingr", "vidnest", "animepahe", "embedmaster"];
 
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
@@ -62,11 +62,11 @@ export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   },
   anime: {
     animeplay: "recommended",
+    vidora: "best",
+    bingr: "good",
     vidnest: "best",
     animepahe: "good",
     embedmaster: "good",
-    vidsrc: "stable",
-    bingr: "backup",
   },
 };
 
@@ -100,6 +100,14 @@ export function resolveSourceConfig(
     const hasCurrentSet = byKey.has("cinezo") && byKey.has("vidgold");
     if (!hasCurrentSet) {
       // Legacy DB rows predating CineZo & VidGold — adopt new default order & tags cleanly
+      entries.forEach((entry, idx) => {
+        entry.position = idx;
+        entry.tag = defaults[entry.key] ?? entry.tag;
+      });
+    }
+  } else if (category === "anime") {
+    if (!byKey.has("vidora") || !byKey.has("bingr")) {
+      // Legacy DB rows missing Vidora or Bingr — adopt new 6-source defaults cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -155,7 +163,7 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v5";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v8";
 const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes so admin source changes propagate quickly
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;

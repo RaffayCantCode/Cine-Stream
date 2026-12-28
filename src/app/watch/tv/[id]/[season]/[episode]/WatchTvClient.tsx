@@ -486,10 +486,9 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
           })
           .catch(() => {});
       }
-      const sourceType = activeSource.type || "embedmaster";
-      router.push(`/watch/tv/${showId}/${newSeason}/${newEpisode}?source=${encodeURIComponent(sourceType)}`);
+      router.push(`/watch/tv/${showId}/${newSeason}/${newEpisode}`);
     },
-    [router, show, showId, sources, activeSource.type, allSeasonsData, seasonData]
+    [router, show, showId, sources, allSeasonsData, seasonData]
   );
 
   // Preconnect embed domains early (single idempotent pass)
@@ -547,8 +546,10 @@ export default function WatchTvClient({ showId, seasonNumber, episodeNumber }: W
               try {
                 sessionStorage.setItem(`cinestream_tv_source_${showId}`, found.type);
                 const url = new URL(window.location.href);
-                url.searchParams.set("source", found.type);
-                window.history.replaceState(null, "", url.toString());
+                if (url.searchParams.has("source")) {
+                  url.searchParams.delete("source");
+                  window.history.replaceState(null, "", url.toString());
+                }
               } catch {}
             }
           }

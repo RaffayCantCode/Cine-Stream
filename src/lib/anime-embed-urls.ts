@@ -90,6 +90,26 @@ export function buildAnimeEmbedUrls({
       break;
     }
 
+    case "vidora": {
+      if (effectiveMal) {
+        candidates.push(
+          `https://vidora.ac/anime/${effectiveMal}/${episode}/sub?nextbutton=false&autonextepisode=false`,
+          `https://vidora.ac/anime/${effectiveMal}/${episode}/dub?nextbutton=false&autonextepisode=false`
+        );
+      }
+      if (tmdbId) {
+        candidates.push(
+          isMovie
+            ? `https://vidora.ac/movie/${tmdbId}`
+            : `https://vidora.ac/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}?nextbutton=false&autonextepisode=false`
+        );
+      }
+      if (candidates.length === 0 && primaryId) {
+        candidates.push(`https://vidnest.fun/anime/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`);
+      }
+      break;
+    }
+
     case "vidnest": {
       if (!primaryId) break;
       candidates = [
@@ -145,18 +165,19 @@ export function buildAnimeEmbedUrls({
     }
 
     case "bingr": {
+      const bingrParams = "episodes=0&next=0&autonext=0&autoplay=0&color=8B5CF6";
       if (aniId) {
-        candidates = [`https://bingr.st/watch/anime/${aniId}/${episode}`];
+        candidates = [`https://bingr.st/watch/anime/${aniId}/${episode}?${bingrParams}`];
       } else if (effectiveMal) {
-        candidates = [`https://bingr.st/watch/anime/mal-${effectiveMal}/${episode}`];
+        candidates = [`https://bingr.st/watch/anime/mal-${effectiveMal}/${episode}?${bingrParams}`];
       } else if (tmdbId) {
         candidates = [
           isMovie
-            ? `https://bingr.st/watch/movie/${tmdbId}`
-            : `https://bingr.st/watch/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}`,
+            ? `https://bingr.st/watch/movie/${tmdbId}?${bingrParams}`
+            : `https://bingr.st/watch/tv/${tmdbId}/${effectiveTmdbSeason}/${effectiveTmdbEpisode}?${bingrParams}`,
         ];
       } else if (primaryId) {
-        candidates = [`https://bingr.st/watch/anime/${primaryId}/${episode}`];
+        candidates = [`https://bingr.st/watch/anime/${primaryId}/${episode}?${bingrParams}`];
       }
       break;
     }

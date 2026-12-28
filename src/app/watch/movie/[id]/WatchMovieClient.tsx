@@ -282,8 +282,10 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
               try {
                 sessionStorage.setItem(`cinestream_movie_source_${movieId}`, found.type);
                 const url = new URL(window.location.href);
-                url.searchParams.set("source", found.type);
-                window.history.replaceState(null, "", url.toString());
+                if (url.searchParams.has("source")) {
+                  url.searchParams.delete("source");
+                  window.history.replaceState(null, "", url.toString());
+                }
               } catch {}
             }
           }
