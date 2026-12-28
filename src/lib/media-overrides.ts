@@ -194,6 +194,21 @@ export async function getAllMediaOverrides(): Promise<MediaOverride[]> {
   }
 }
 
+// Hard-removed TMDB movie IDs (permanently delisted from listings, search, recommendations, and detail pages)
+export const REMOVED_MOVIE_IDS = new Set<string>([
+  "1532610",
+  "940009",
+  "1457866",
+]);
+
+function seedRemovedIds(set: Set<string>): Set<string> {
+  for (const id of REMOVED_MOVIE_IDS) {
+    set.add(`movie-${id}`);
+    set.add(id);
+  }
+  return set;
+}
+
 export async function getHiddenMediaSet(): Promise<Set<string>> {
   const now = Date.now();
   if (cachedHiddenSet && cachedHiddenSet.expiresAt > now) {
@@ -235,11 +250,12 @@ export async function getHiddenMediaSet(): Promise<Set<string>> {
         }
       }
 
+      seedRemovedIds(set);
       cachedHiddenSet = { set, expiresAt: Date.now() + OVERRIDES_CACHE_TTL }; // 10 min TTL cache
       return set;
     } catch (error) {
       console.error("[Media Overrides] getHiddenMediaSet Error:", error);
-      return new Set<string>();
+      return seedRemovedIds(new Set<string>());
     } finally {
       pendingHiddenSet = null;
     }
@@ -252,9 +268,11 @@ export function isMediaItemHidden(
   item: { id?: string | number; media_type?: string; mediaType?: string; type?: string } | null | undefined,
   hiddenSet: Set<string>
 ): boolean {
-  if (!item || !item.id || hiddenSet.size === 0) return false;
+  if (!item || !item.id) return false;
   const idStr = String(item.id).toLowerCase().trim();
   const mType = (item.media_type || item.mediaType || item.type || "movie").toLowerCase().trim();
+  if (mType === "movie" && REMOVED_MOVIE_IDS.has(idStr)) return true;
+  if (hiddenSet.size === 0) return false;
   const compoundId = `${mType}-${idStr}`;
 
   if (hiddenSet.has(compoundId) || hiddenSet.has(idStr)) return true;

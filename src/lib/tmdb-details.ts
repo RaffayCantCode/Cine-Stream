@@ -2,6 +2,7 @@ import { tmdbFetch } from "@/lib/tmdb";
 import {
   applyMediaOverride,
   getMediaOverride,
+  REMOVED_MOVIE_IDS,
 } from "@/lib/media-overrides";
 import type { MediaOverride } from "@/lib/db/schema";
 
@@ -47,13 +48,13 @@ function cleanRecommendations(result: Record<string, any>): void {
 
   if (Array.isArray(recs?.results)) {
     recs.results = recs.results
-      .filter((item) => !isAnime(item))
+      .filter((item) => !isAnime(item) && !REMOVED_MOVIE_IDS.has(String(item?.id ?? "")))
       .slice(0, 20)
       .map(compactResult);
   }
   if (Array.isArray(similar?.results)) {
     similar.results = similar.results
-      .filter((item) => !isAnime(item))
+      .filter((item) => !isAnime(item) && !REMOVED_MOVIE_IDS.has(String(item?.id ?? "")))
       .slice(0, 20)
       .map(compactResult);
   }
@@ -181,6 +182,9 @@ async function safeOverride(
  * the extra browser -> API round-trip on first paint and on client navigation.
  */
 export async function fetchMovieDetails(id: string): Promise<TmdbDetailsResult> {
+  if (REMOVED_MOVIE_IDS.has(String(id).trim())) {
+    return { data: null, hidden: true };
+  }
   const overridePromise = safeOverride("movie", id);
 
   try {
