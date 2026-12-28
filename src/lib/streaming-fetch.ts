@@ -94,7 +94,7 @@ function buildEmbedUrl(
 
     case "vidora":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
-      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?autonextepisode=false`;
 
     case "cinezo": {
       const params =
