@@ -23,7 +23,7 @@ async function fetchLightweightAnimeMeta(id: string): Promise<LightweightAnimeMe
     const attr = res?.data?.attributes;
     if (attr) {
       return {
-        title: attr.canonicalTitle || attr.titles?.en || attr.titles?.en_jp || "Anime",
+        title: attr.titles?.en || attr.titles?.en_us || attr.titles?.en_gb || attr.canonicalTitle || attr.titles?.en_jp || "Anime",
         overview: (attr.synopsis || attr.description || "").slice(0, 300),
         bannerUrl: attr.coverImage?.large || attr.coverImage?.original || null,
         posterUrl: attr.posterImage?.large || attr.posterImage?.medium || null,

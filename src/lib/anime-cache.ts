@@ -8,7 +8,7 @@ import { resolveAnimeCoverPalette } from "@/lib/cover-palette";
  * changes. It is part of every anime fetch URL, so old browser/CDN entries are
  * never mixed with new data.
  */
-export const ANIME_API_VERSION = "v67-fast-long-anime";
+export const ANIME_API_VERSION = "v68-english-titles";
 
 export function animeMetaUrl(id: string): string {
   return `/api/anime/${encodeURIComponent(id)}/meta?v=${ANIME_API_VERSION}`;
@@ -62,6 +62,7 @@ export function cacheAnimePreview(id: string | number, rawItem: any): void {
     id: cleanId,
     idMal: rawItem.idMal || null,
     name: title,
+    hasEnglishTitle: typeof rawItem.hasEnglishTitle === "boolean" ? rawItem.hasEnglishTitle : undefined,
     jname: rawItem.jname || null,
     poster,
     bannerImage,

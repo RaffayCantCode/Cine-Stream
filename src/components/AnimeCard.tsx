@@ -10,6 +10,7 @@ export interface AnimeItem {
   id: string;
   idMal?: string | null;
   name: string;
+  hasEnglishTitle?: boolean;
   jname?: string | null;
   poster: string;
   bannerImage?: string | null;

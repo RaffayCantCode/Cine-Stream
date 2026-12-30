@@ -71,10 +71,12 @@ function transformAniList(media: any): AnimeItem | null {
     (media.nextAiringEpisode?.episode && media.nextAiringEpisode.episode > 1
       ? media.nextAiringEpisode.episode - 1
       : null);
+  const englishTitle = typeof media.title?.english === "string" && media.title.english.trim() ? media.title.english.trim() : null;
   return {
     id: String(media.id),
     idMal: media.idMal ? String(media.idMal) : null,
-    name: media.title.english || media.title.romaji,
+    name: englishTitle || media.title.romaji || media.title.native || "",
+    hasEnglishTitle: Boolean(englishTitle),
     jname: media.title.native || null,
     poster: media.coverImage?.extraLarge || media.coverImage?.large || "",
     bannerImage: media.bannerImage || null,

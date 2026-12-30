@@ -608,7 +608,7 @@ export default function SettingsPage() {
 
             <SettingRow
               title="Spoiler-Free Mode"
-              description="Blur thumbnails and plot synopses of unwatched episodes on TV and Anime pages until hovered or watched."
+              description="Keep thumbnails and plot synopses of unwatched episodes blurred on TV and Anime pages until watched."
             >
               <SegmentedPillToggle
                 ariaLabel="Spoiler-Free Mode"

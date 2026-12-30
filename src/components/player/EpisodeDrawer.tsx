@@ -1,8 +1,9 @@
 "use client";
 
 import { memo, useState, useMemo, useRef, useEffect, useCallback } from "react";
-import { X, Play, Clock, Star, Calendar, Search, Layers, SkipForward, Lock, ChevronLeft, ChevronRight } from "lucide-react";
+import { X, Play, Clock, Star, Calendar, Search, Layers, SkipForward, Lock, ChevronLeft, ChevronRight, EyeOff } from "lucide-react";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
+import { useSiteSettings } from "@/lib/user-settings";
 import Image from "next/image";
 
 export interface DrawerEpisode {
@@ -42,11 +43,13 @@ const DrawerThumbnail = memo(function DrawerThumbnail({
   title,
   episodeNumber,
   isUpcoming,
+  blurSpoiler = false,
 }: {
   thumbUrl: string | null;
   title: string;
   episodeNumber: number;
   isUpcoming?: boolean;
+  blurSpoiler?: boolean;
 }) {
   const [imgSrc, setImgSrc] = useState<string | null>(thumbUrl);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -110,7 +113,7 @@ const DrawerThumbnail = memo(function DrawerThumbnail({
           onError={handleImageError}
           className={`w-full h-full object-cover transition-opacity duration-500 ease-out ${
             isLoaded ? "opacity-100" : "opacity-0"
-          } ${isUpcoming ? "" : "group-hover:scale-105"}`}
+          } ${blurSpoiler ? "blur-xl scale-125 brightness-[0.65]" : isUpcoming ? "" : "group-hover:scale-105"}`}
         />
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#262E36]/90 to-[#12161B] text-white/30 text-[10px] font-bold select-none p-1">
@@ -132,6 +135,7 @@ export const EpisodeDrawer = memo(function EpisodeDrawer({
   showTitle,
   isAnime = false,
 }: EpisodeDrawerProps) {
+  const { settings: siteSettings } = useSiteSettings();
   const [selectedSeason, setSelectedSeason] = useState<number>(currentSeason || 1);
 
   useEffect(() => {
@@ -380,6 +384,11 @@ export const EpisodeDrawer = memo(function EpisodeDrawer({
                 ? Number(ep.episode_number) === Number(currentEpisode)
                 : Number(selectedSeason) === Number(currentSeason) && Number(ep.episode_number) === Number(currentEpisode);
               const isUpcoming = isEpisodeUpcomingFn(ep, activeSeasonData?.episodes || []);
+              const isFutureUnwatched = isAnime
+                ? Number(ep.episode_number) > Number(currentEpisode)
+                : Number(selectedSeason) > Number(currentSeason) ||
+                  (Number(selectedSeason) === Number(currentSeason) && Number(ep.episode_number) > Number(currentEpisode));
+              const isSpoilerProtected = Boolean(siteSettings.spoilerFreeMode && isFutureUnwatched && !isCurrentPlaying);
               const thumbUrl = ep.still_path
                 ? ep.still_path.startsWith("http")
                   ? ep.still_path
@@ -412,7 +421,14 @@ export const EpisodeDrawer = memo(function EpisodeDrawer({
                       title={ep.name}
                       episodeNumber={ep.episode_number}
                       isUpcoming={isUpcoming}
+                      blurSpoiler={isSpoilerProtected}
                     />
+                    {isSpoilerProtected && !isUpcoming && (
+                      <div className="absolute bottom-1 left-1 z-10 px-1 py-0.5 rounded bg-black/80 border border-amber-400/35 text-[7px] font-black uppercase text-amber-300 flex items-center gap-0.5 pointer-events-none">
+                        <EyeOff className="w-2 h-2" />
+                        <span>Spoiler</span>
+                      </div>
+                    )}
                     {!isUpcoming && (
                       <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                         <Play className="w-5 h-5 text-white fill-current drop-shadow-md" />
@@ -465,7 +481,7 @@ export const EpisodeDrawer = memo(function EpisodeDrawer({
                       {ep.name || `Episode ${ep.episode_number}`}
                     </h4>
                     {ep.overview && (
-                      <p className="text-white/45 text-[11px] line-clamp-2 mt-0.5 leading-snug">
+                      <p className={`text-white/45 text-[11px] line-clamp-2 mt-0.5 leading-snug ${isSpoilerProtected ? "blur-[5px] select-none pointer-events-none opacity-60" : ""}`}>
                         {ep.overview}
                       </p>
                     )}

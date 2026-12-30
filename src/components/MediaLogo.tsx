@@ -3,8 +3,8 @@
 import { useState, useEffect } from "react";
 
 const logoCache = new Map<string, string | null>();
-const artworkCache = new Map<string, { backdropUrl: string | null; posterUrl: string | null }>();
-const inflightLogoRequests = new Map<string, Promise<{ logoUrl: string | null; backdropUrl: string | null; posterUrl: string | null } | null>>();
+const artworkCache = new Map<string, { backdropUrl: string | null; posterUrl: string | null; matchedTitle?: string | null }>();
+const inflightLogoRequests = new Map<string, Promise<{ logoUrl: string | null; backdropUrl: string | null; posterUrl: string | null; matchedTitle?: string | null } | null>>();
 
 export function useMediaLogo(
   id: string | number,
@@ -17,9 +17,10 @@ export function useMediaLogo(
   const cacheKey = `${id}-${safeTitle}`;
 
   const [logoUrl, setLogoUrl] = useState<string | null>(initialLogo || null);
-  const [artwork, setArtwork] = useState<{ backdropUrl: string | null; posterUrl: string | null }>({
+  const [artwork, setArtwork] = useState<{ backdropUrl: string | null; posterUrl: string | null; matchedTitle?: string | null }>({
     backdropUrl: null,
     posterUrl: null,
+    matchedTitle: null,
   });
   const [loading, setLoading] = useState(!initialLogo);
 
@@ -95,9 +96,10 @@ export function useMediaLogo(
         const art = {
           backdropUrl: data?.backdropUrl || null,
           posterUrl: data?.posterUrl || null,
+          matchedTitle: data?.matchedTitle || null,
         };
         artworkCache.set(cacheKey, art);
-        if (typeof window !== "undefined" && (art.backdropUrl || art.posterUrl)) {
+        if (typeof window !== "undefined" && (art.backdropUrl || art.posterUrl || art.matchedTitle)) {
           try { localStorage.setItem(`artwork_v1_${cacheKey}`, JSON.stringify(art)); } catch {
             try { sessionStorage.setItem(`artwork_v1_${cacheKey}`, JSON.stringify(art)); } catch {}
           }
@@ -111,5 +113,5 @@ export function useMediaLogo(
     };
   }, [id, type, safeTitle, cacheKey, isAnime, initialLogo]);
 
-  return { logoUrl, backdropUrl: artwork?.backdropUrl || null, posterUrl: artwork?.posterUrl || null, loading };
+  return { logoUrl, backdropUrl: artwork?.backdropUrl || null, posterUrl: artwork?.posterUrl || null, matchedTitle: artwork?.matchedTitle || null, loading };
 }

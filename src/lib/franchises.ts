@@ -108,11 +108,14 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 138501, media_type: "tv", title: "Agatha All Along", poster_path: "/mGsxKwXUjojitRv2E9qMTbxbBRd.jpg" },
       { id: 202555, media_type: "tv", title: "Daredevil: Born Again", poster_path: "/xDUoAsU8lQHOOoRkFiBuarmACDN.jpg" },
       { id: 198178, media_type: "tv", title: "Wonder Man", poster_path: "/6yy9nQlFt2l6UVWzrfhszFCaZ5C.jpg" },
+      { id: 138503, media_type: "tv", title: "Your Friendly Neighborhood Spider-Man" },
       { id: 822119, media_type: "movie", title: "Captain America: Brave New World", poster_path: "/pzIddUEMWhWzfvLI3TwxUG2wGoi.jpg" },
       { id: 986056, media_type: "movie", title: "Thunderbolts*", poster_path: "/hqcexYHbiTBfDIdDWxrxPtVndBX.jpg" },
       { id: 1439930, media_type: "movie", title: "The Punisher: One Last Kill", poster_path: "/qQclTgLMDvGBuUBFGHRipxkEwWR.jpg" },
       { id: 969681, media_type: "movie", title: "Spider-Man: Brand New Day", poster_path: "/iPOn6DinuVyLY17YM9mKuPofV08.jpg" },
-      { id: 617126, media_type: "movie", title: "The Fantastic Four: First Steps", poster_path: "/nf5qaSEvyYSNeFH0YhSs5EsBLX9.jpg" }
+      { id: 617126, media_type: "movie", title: "The Fantastic Four: First Steps", poster_path: "/nf5qaSEvyYSNeFH0YhSs5EsBLX9.jpg" },
+      { id: 213375, media_type: "tv", title: "VisionQuest" },
+      { id: 1003596, media_type: "movie", title: "Avengers: Doomsday" }
     ],
   },
   {
@@ -122,11 +125,13 @@ export const FRANCHISES: FranchiseDefinition[] = [
     backdrop_path: "/zZDkgOmFMVYpGAkR9Tkxw0CRnxX.jpg", // Star Wars Collection backdrop
     poster_path: "/r8Ph5MYXL04Qzu4QBbq2KjqwtkQ.jpg", // Star Wars Collection poster
     items: [
+      { id: 114479, media_type: "tv", title: "The Acolyte" },
       { id: 1893, media_type: "movie" }, // The Phantom Menace
       { id: 1894, media_type: "movie" }, // Attack of the Clones
       { id: 12180, media_type: "movie" }, // The Clone Wars (Movie)
       { id: 4194, media_type: "tv" }, // The Clone Wars (TV)
       { id: 1895, media_type: "movie" }, // Revenge of the Sith
+      { id: 289219, media_type: "tv", title: "Star Wars: Maul - Shadow Lord" },
       { id: 348350, media_type: "movie" }, // Solo
       { id: 92830, media_type: "tv" }, // Obi-Wan
       { id: 83867, media_type: "tv" }, // Andor
@@ -136,6 +141,9 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 1892, media_type: "movie" }, // Return of the Jedi
       { id: 82856, media_type: "tv" }, // The Mandalorian
       { id: 115036, media_type: "tv" }, // Book of Boba Fett
+      { id: 114461, media_type: "tv", title: "Ahsoka" },
+      { id: 202879, media_type: "tv", title: "Star Wars: Skeleton Crew" },
+      { id: 1228710, media_type: "movie", title: "The Mandalorian and Grogu" },
       { id: 140607, media_type: "movie" }, // The Force Awakens
       { id: 181808, media_type: "movie" }, // The Last Jedi
       { id: 181812, media_type: "movie" }, // The Rise of Skywalker
@@ -149,6 +157,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
     poster_path: "/rCzpDGLbOoPwLjy3OAm5NUPOTrC.jpg", // Return of the king poster
     items: [
       { id: 84773, media_type: "tv" }, // Rings of Power
+      { id: 839033, media_type: "movie", title: "The Lord of the Rings: The War of the Rohirrim" },
       { id: 49051, media_type: "movie" }, // Hobbit 1
       { id: 57158, media_type: "movie" }, // Hobbit 2
       { id: 122917, media_type: "movie" }, // Hobbit 3
@@ -172,6 +181,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 139630, media_type: "anime", anilist_id: 139630, tmdb_id: 65930, tmdb_season_number: 6, season_label: "Season 6", episodes: 25, title: "My Hero Academia (Season 6)", release_date: "2022-10-01", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx139630-3v4gxWtNZxLV.jpg" },
       { id: 163139, media_type: "anime", anilist_id: 163139, tmdb_id: 65930, tmdb_season_number: 7, season_label: "Season 7", episodes: 21, title: "My Hero Academia (Season 7)", release_date: "2024-05-04", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx163139-JchZhUFlNTWU.jpg" },
       { id: 182896, media_type: "anime", anilist_id: 182896, tmdb_id: 65930, tmdb_season_number: 8, season_label: "Final Season", episodes: 25, title: "My Hero Academia Final Season", release_date: "2025-10-04", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx182896-mvxTVHGdDB4q.jpg" },
+      { id: 185736, media_type: "anime", anilist_id: 185736, tmdb_id: 280110, tmdb_season_number: 1, season_label: "Vigilantes", episodes: 13, title: "My Hero Academia: Vigilantes", release_date: "2025-04-07" },
     ]
   },
   {
@@ -226,6 +236,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
     poster_path: "/yaGt4GIutpbXHsv48tWceWg6s56.jpg",
     items: [
       { id: 246, media_type: "tv" }, // Avatar: The Last Airbender (Original Animated Series)
+      { id: 980431, media_type: "movie", title: "Avatar Aang: The Last Airbender" },
       { id: 33880, media_type: "tv" }, // The Legend of Korra
       { id: 82452, media_type: "tv" }, // Netflix Live Action
     ],
@@ -382,7 +393,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 116674, media_type: "anime", anilist_id: 116674, title: "Bleach: Thousand-Year Blood War (Part 1)", episodes: 13, release_date: "2022-10-11", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx116674-p3zK4PUX2Aag.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 0 },
       { id: 159322, media_type: "anime", anilist_id: 159322, title: "Bleach: Thousand-Year Blood War - The Separation (Part 2)", episodes: 13, release_date: "2023-07-08", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx159322-Sp1GflRhE6Po.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 13 },
       { id: 169755, media_type: "anime", anilist_id: 169755, title: "Bleach: Thousand-Year Blood War - The Conflict (Part 3)", episodes: 13, release_date: "2024-10-05", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx169755-Rqb7MjnzdTc6.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 26 },
-      { id: 185874, media_type: "anime", anilist_id: 185874, title: "Bleach: Thousand-Year Blood War - Part 4", episodes: 13, release_date: "2025-10-01", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx185874-aU3e6tBT6wwA.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 40 },
+      { id: 185874, media_type: "anime", anilist_id: 185874, title: "Bleach: Thousand-Year Blood War - The Calamity (Part 4)", episodes: 13, release_date: "2026-07-25", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx185874-aU3e6tBT6wwA.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 40 },
     ]
   },
   {
@@ -424,6 +435,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
         name: "The Batman",
         items: [
           { id: 414906, media_type: "movie" }, // The Batman
+          { id: 194764, media_type: "tv", title: "The Penguin" },
         ]
       }
     ]
@@ -543,6 +555,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 131631, media_type: "movie" },
       { id: 131634, media_type: "movie" },
       { id: 695721, media_type: "movie" },
+      { id: 1300968, media_type: "movie", title: "The Hunger Games: Sunrise on the Reaping" },
     ]
   },
   {
@@ -605,6 +618,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
     items: [
       { id: 124905, media_type: "movie" },
       { id: 293167, media_type: "movie" },
+      { id: 202411, media_type: "tv", title: "Monarch: Legacy of Monsters" },
       { id: 373571, media_type: "movie" },
       { id: 399566, media_type: "movie" },
       { id: 823464, media_type: "movie" },
@@ -774,6 +788,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 10191, media_type: "movie" },
       { id: 82702, media_type: "movie" },
       { id: 166428, media_type: "movie" },
+      { id: 1087192, media_type: "movie", title: "How to Train Your Dragon (2025)" },
     ]
   },
   {
@@ -788,6 +803,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 8355, media_type: "movie" },
       { id: 57800, media_type: "movie" },
       { id: 278154, media_type: "movie" },
+      { id: 774825, media_type: "movie", title: "The Ice Age Adventures of Buck Wild" },
     ]
   },
   {
@@ -812,6 +828,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
     items: [
       { id: 211672, media_type: "movie" },
       { id: 438148, media_type: "movie" },
+      { id: 1315772, media_type: "movie", title: "Minions & Monsters" },
     ]
   },
   {
@@ -825,6 +842,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 863, media_type: "movie", title: "Toy Story 2" },
       { id: 10193, media_type: "movie", title: "Toy Story 3" },
       { id: 301528, media_type: "movie", title: "Toy Story 4" },
+      { id: 1084244, media_type: "movie", title: "Toy Story 5" },
     ]
   },
   {
@@ -837,6 +855,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 90228, media_type: "tv", title: "Dune: Prophecy" },
       { id: 438631, media_type: "movie", title: "Dune: Part One" },
       { id: 693134, media_type: "movie", title: "Dune: Part Two" },
+      { id: 1170608, media_type: "movie", title: "Dune: Part Three" },
     ]
   },
   {
@@ -873,7 +892,8 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 21719, media_type: "anime", tmdb_type: "movie", anilist_id: 21719, title: "Heaven's Feel III. spring song", episodes: 1, poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21719-MSdTlkno0Z0u.jpg", tmdb_id: 390635, release_date: "2020-08-15" },
       { id: 98035, media_type: "anime", anilist_id: 98035, title: "Fate/Apocrypha", episodes: 25, poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx98035-rdkjeqUUsG2j.jpg", tmdb_id: 72304, release_date: "2017-07-02" },
       { id: 103275, media_type: "anime", anilist_id: 103275, title: "Fate/Grand Order: Babylonia", episodes: 21, poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx103275-SN0wwshS3tWA.jpg", tmdb_id: 90677, release_date: "2019-10-05" },
-      { id: 154966, media_type: "anime", anilist_id: 154966, title: "Fate/strange Fake", episodes: 1, poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154966-eQRCmSrCh96j.png", tmdb_id: 229858, release_date: "2023-07-02" },
+      { id: 154966, media_type: "anime", anilist_id: 154966, title: "Fate/strange Fake: Whispers of Dawn", episodes: 1, poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154966-eQRCmSrCh96j.png", tmdb_id: 229858, release_date: "2023-07-02" },
+      { id: 166617, media_type: "anime", anilist_id: 166617, title: "Fate/strange Fake (TV Series)", episodes: 13, tmdb_id: 229858, tmdb_season_number: 1, release_date: "2026-01-03" },
     ]
   },
   {

@@ -18,6 +18,8 @@ import {
   Eye,
   CheckCircle2,
   RotateCcw,
+  Info,
+  Calendar,
 } from "lucide-react";
 
 export type EpisodeViewMode = "list" | "grid" | "numbers";
@@ -171,7 +173,7 @@ export const EpisodeControlsToolbar = memo(function EpisodeControlsToolbar({
         <button
           type="button"
           onClick={onToggleSpoilerFree}
-          title="Blur thumbnails and synopses of unwatched episodes to prevent spoilers"
+          title="Keep thumbnails and synopses of unwatched episodes blurred to prevent spoilers"
           className={cn(
             "inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer active:scale-95",
             spoilerFree
@@ -288,9 +290,10 @@ const EpisodeThumbnailImage = memo(function EpisodeThumbnailImage({
           onLoad={() => setIsLoaded(true)}
           onError={handleImageError}
           className={cn(
-            "w-full h-full object-cover transition-all duration-500 ease-out group-hover:scale-105",
+            "w-full h-full object-cover transition-all duration-500 ease-out",
+            !blurSpoiler && "group-hover:scale-105",
             isLoaded ? "opacity-100" : "opacity-0",
-            blurSpoiler && "blur-xl scale-110 brightness-75 group-hover:blur-none group-hover:brightness-100"
+            blurSpoiler && "blur-2xl scale-125 brightness-[0.65]"
           )}
         />
       ) : (
@@ -310,6 +313,7 @@ const EpisodeThumbnailImage = memo(function EpisodeThumbnailImage({
 export const EpisodeListCard = memo(function EpisodeListCard({ item }: { item: EpisodeItem }) {
   const isUpcoming = item.isReleased === false;
   const dateLabel = formatAirDate(item.airDate);
+  const isSpoilerProtected = Boolean(item.spoilerFree && !item.isWatched && !item.isPlaying);
 
   return (
     <div
@@ -350,11 +354,11 @@ export const EpisodeListCard = memo(function EpisodeListCard({ item }: { item: E
           thumbnail={item.thumbnail}
           title={item.title}
           number={item.number}
-          blurSpoiler={Boolean(item.spoilerFree && !item.isWatched && !item.isSelected)}
+          blurSpoiler={isSpoilerProtected}
         />
 
-        {item.spoilerFree && !item.isWatched && !item.isSelected && !isUpcoming && (
-          <div className="absolute bottom-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-amber-400/30 text-[9px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1 group-hover:opacity-0 transition-opacity pointer-events-none">
+        {isSpoilerProtected && !isUpcoming && (
+          <div className="absolute bottom-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md border border-amber-400/35 text-[9px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1 pointer-events-none">
             <EyeOff className="w-2.5 h-2.5" />
             <span>Spoiler-Free</span>
           </div>
@@ -441,7 +445,7 @@ export const EpisodeListCard = memo(function EpisodeListCard({ item }: { item: E
           <p
             className={cn(
               "text-white/65 text-xs sm:text-sm leading-relaxed line-clamp-2 md:line-clamp-3 font-normal max-w-5xl transition-all duration-300",
-              item.spoilerFree && !item.isWatched && !item.isSelected && "blur-[5px] select-none group-hover:blur-none"
+              isSpoilerProtected && "blur-[6px] select-none pointer-events-none opacity-60"
             )}
           >
             {item.description}
@@ -505,6 +509,11 @@ export const EpisodeListView = memo(function EpisodeListView({ items, className 
 // ── Grid Card ───────────────────────────────────────────────────────────────
 export const EpisodeGridCard = memo(function EpisodeGridCard({ item }: { item: EpisodeItem }) {
   const isUpcoming = item.isReleased === false;
+  const isSpoilerProtected = Boolean(item.spoilerFree && !item.isWatched && !item.isPlaying);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const dateLabel = formatAirDate(item.airDate);
+  const hasRating = Boolean(item.hasRating && item.rating != null && !isNaN(Number(item.rating)));
+  const hasExtraInfo = Boolean(dateLabel || item.description || (item.runtime && item.runtime > 0) || hasRating);
 
   return (
     <div
@@ -515,7 +524,7 @@ export const EpisodeGridCard = memo(function EpisodeGridCard({ item }: { item: E
       title={`Episode ${item.number}${item.isFiller ? " (Filler)" : ""}`}
       className={cn(
         "group relative flex flex-col cursor-pointer select-none touch-manipulation transition-transform duration-200 will-change-transform",
-        isUpcoming ? "opacity-70 hover:opacity-95" : "hover:-translate-y-1"
+        isUpcoming ? "opacity-70 hover:opacity-95" : !infoOpen && "hover:-translate-y-1"
       )}
     >
       {/* Thumbnail */}
@@ -529,11 +538,11 @@ export const EpisodeGridCard = memo(function EpisodeGridCard({ item }: { item: E
           thumbnail={item.thumbnail}
           title={item.title}
           number={item.number}
-          blurSpoiler={Boolean(item.spoilerFree && !item.isWatched && !item.isSelected)}
+          blurSpoiler={isSpoilerProtected}
         />
 
-        {item.spoilerFree && !item.isWatched && !item.isSelected && !isUpcoming && (
-          <div className="absolute bottom-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-amber-400/30 text-[9px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1 group-hover:opacity-0 transition-opacity pointer-events-none">
+        {isSpoilerProtected && !isUpcoming && (
+          <div className="absolute bottom-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-black/80 backdrop-blur-md border border-amber-400/35 text-[9px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1 pointer-events-none">
             <EyeOff className="w-2.5 h-2.5" />
             <span>Spoiler-Free</span>
           </div>
@@ -594,35 +603,117 @@ export const EpisodeGridCard = memo(function EpisodeGridCard({ item }: { item: E
         )}
       </div>
 
-      {/* Episode title + quick watched toggle */}
-      <div className="mt-2 flex items-center justify-between gap-2">
+      {/* Episode title + info toggle + quick watched toggle */}
+      <div className="mt-2 flex items-center justify-between gap-1.5">
         <h3
           className={cn(
-            "text-xs sm:text-sm font-bold leading-snug line-clamp-1 truncate transition-colors duration-200 tracking-tight",
+            "text-xs sm:text-sm font-bold leading-snug line-clamp-1 truncate transition-colors duration-200 tracking-tight flex-1 min-w-0",
             item.isSelected ? "text-emerald-400 font-extrabold" : "text-white/90 group-hover:text-white"
           )}
         >
           {item.title}
         </h3>
-        {!isUpcoming && item.onToggleWatched && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              item.onToggleWatched?.();
-            }}
-            title={item.isWatched ? "Mark as unwatched" : "Mark as watched"}
-            className={cn(
-              "w-6 h-6 rounded-full border shrink-0 flex items-center justify-center transition-all cursor-pointer",
-              item.isWatched
-                ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
-                : "bg-white/[0.04] border-white/10 text-white/30 hover:text-white hover:border-white/30 opacity-0 group-hover:opacity-100"
-            )}
-          >
-            <Check className="w-3 h-3 stroke-[2.5]" />
-          </button>
-        )}
+        <div className="flex items-center gap-1 shrink-0">
+          {hasExtraInfo && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setInfoOpen((prev) => !prev);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.stopPropagation();
+                }
+              }}
+              aria-expanded={infoOpen}
+              aria-label={infoOpen ? "Hide episode details" : "Show episode details"}
+              title={infoOpen ? "Hide episode details" : "Episode details"}
+              className={cn(
+                "w-6 h-6 rounded-full border shrink-0 flex items-center justify-center transition-all cursor-pointer",
+                infoOpen
+                  ? "bg-primary/25 border-primary/60 text-primary shadow-sm"
+                  : "bg-white/[0.04] border-white/10 text-white/45 hover:text-white hover:bg-white/[0.1] hover:border-white/30"
+              )}
+            >
+              <Info className="w-3 h-3" />
+            </button>
+          )}
+          {!isUpcoming && item.onToggleWatched && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                item.onToggleWatched?.();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.stopPropagation();
+                }
+              }}
+              title={item.isWatched ? "Mark as unwatched" : "Mark as watched"}
+              className={cn(
+                "w-6 h-6 rounded-full border shrink-0 flex items-center justify-center transition-all cursor-pointer",
+                item.isWatched
+                  ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
+                  : "bg-white/[0.04] border-white/10 text-white/30 hover:text-white hover:border-white/30 opacity-0 group-hover:opacity-100"
+              )}
+            >
+              <Check className="w-3 h-3 stroke-[2.5]" />
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Expandable Episode Details Dropdown */}
+      {infoOpen && hasExtraInfo && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          className="mt-2 rounded-xl border border-white/[0.1] bg-white/[0.04] backdrop-blur-md p-2.5 sm:p-3 space-y-2 text-left shadow-lg cursor-default animate-fade-in"
+        >
+          {(dateLabel || (item.runtime && item.runtime > 0) || hasRating) && (
+            <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-white/60">
+              {dateLabel && (
+                <span className="inline-flex items-center gap-1 font-semibold text-white/80">
+                  <Calendar className="w-3 h-3 text-white/50 shrink-0" />
+                  <span>{dateLabel}</span>
+                </span>
+              )}
+              {item.runtime && item.runtime > 0 && (
+                <span className="inline-flex items-center gap-1 font-semibold text-white/65">
+                  <Clock className="w-3 h-3 text-white/45 shrink-0" />
+                  <span>{item.runtime} min</span>
+                </span>
+              )}
+              {hasRating && (
+                <span className="inline-flex items-center gap-0.5 text-amber-300 font-bold bg-amber-400/10 border border-amber-400/20 px-1.5 py-0.5 rounded text-[10px]">
+                  <Star className="w-2.5 h-2.5 fill-current" />
+                  <span>{Number(item.rating).toFixed(1)}</span>
+                </span>
+              )}
+            </div>
+          )}
+
+          {item.description && (
+            isSpoilerProtected ? (
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
+                  <EyeOff className="w-3 h-3" />
+                  <span>Hidden in Spoiler-Free mode</span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-white/55 leading-relaxed line-clamp-3 blur-[6px] select-none pointer-events-none opacity-60">
+                  {item.description}
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] sm:text-xs text-white/70 leading-relaxed select-text">
+                {item.description}
+              </p>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 });
@@ -638,7 +729,7 @@ export const EpisodeGridView = memo(function EpisodeGridView({
   return (
     <div
       className={cn(
-        "grid w-full",
+        "grid w-full items-start",
         layout === "comfortable"
           ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-3.5 md:gap-4"
           : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-5 3xl:grid-cols-6 4xl:grid-cols-7 gap-3.5 sm:gap-4 md:gap-5"

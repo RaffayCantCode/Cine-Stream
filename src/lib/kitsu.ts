@@ -5,14 +5,31 @@ import {
   parseSeasonNumberFromTitle, 
   fetchEpisodesFromAniZip,
   cacheFranchiseNodes,
+  isLikelyJapaneseScript,
+  pickValidEnglishTitle,
   type AnimeItem,
   type EpisodeDetail,
   type SeasonInfo,
   type FranchiseNode
 } from "./anime-fetch";
-import { searchTmdbShow } from "./tmdb";
+import { tmdbFetch, searchTmdbShow, searchTmdbMovie } from "./tmdb";
 
 export const KITSU_BASE = "https://kitsu.io/api/edge";
+
+export function pickKitsuEnglishTitle(attr: any, fallback = "Anime"): { title: string; isEnglish: boolean } {
+  const english = pickValidEnglishTitle(
+    attr?.titles?.en,
+    attr?.titles?.en_us,
+    attr?.titles?.en_gb
+  );
+  if (english) return { title: english, isEnglish: true };
+  const romaji = pickValidEnglishTitle(
+    attr?.canonicalTitle,
+    attr?.titles?.en_jp
+  );
+  if (romaji) return { title: romaji, isEnglish: false };
+  return { title: attr?.canonicalTitle || attr?.titles?.ja_jp || fallback, isEnglish: false };
+}
 
 export async function kitsuFetchJson<T = any>(url: string): Promise<T | null> {
   try {
@@ -71,9 +88,8 @@ export function transformKitsu(kitsuItem: any, categoriesMap?: Map<string, strin
   }
 
   const subtype = (attr.subtype || "TV").toUpperCase();
-  const titleEnglish = attr.titles?.en || null;
-  const titleRomaji = attr.canonicalTitle || attr.titles?.en_jp || "Anime";
-  const name = titleEnglish || titleRomaji;
+  const pickedTitle = pickKitsuEnglishTitle(attr, "Anime");
+  const name = pickedTitle.title;
   const jname = attr.titles?.ja_jp || null;
 
   const poster = attr.posterImage?.large || attr.posterImage?.original || attr.posterImage?.medium || attr.posterImage?.small || "";
@@ -88,6 +104,7 @@ export function transformKitsu(kitsuItem: any, categoriesMap?: Map<string, strin
   return {
     id: "kitsu-" + String(kitsuItem.id),
     name,
+    hasEnglishTitle: pickedTitle.isEnglish,
     jname,
     poster,
     bannerImage,
@@ -604,9 +621,20 @@ export async function getAnimeDetailsViaKitsu(
   const genres = catIds.map((cid: string) => categoriesMap.get(cid)).filter(Boolean) as string[];
 
   const subtype = (attr.subtype || "TV").toUpperCase();
-  const titleEnglish = attr.titles?.en || null;
-  const titleRomaji = attr.canonicalTitle || attr.titles?.en_jp || "Anime";
-  const name = titleEnglish || titleRomaji;
+  const pickedTitle = pickKitsuEnglishTitle(attr, "Anime");
+  let name = pickedTitle.title;
+  let hasEnglishTitle = pickedTitle.isEnglish;
+  if (!hasEnglishTitle || isLikelyJapaneseScript(name)) {
+    const azEnglish = pickValidEnglishTitle(
+      aniZipMapping?.titles?.en,
+      aniZipMapping?.titles?.["en-us"],
+      aniZipMapping?.titles?.en_us
+    );
+    if (azEnglish) {
+      name = azEnglish;
+      hasEnglishTitle = true;
+    }
+  }
   const jname = attr.titles?.ja_jp || null;
 
   const poster = attr.posterImage?.large || attr.posterImage?.original || attr.posterImage?.medium || attr.posterImage?.small || "";
@@ -622,6 +650,7 @@ export async function getAnimeDetailsViaKitsu(
     id: effectiveId,
     idMal: malId ? String(malId) : null,
     name,
+    hasEnglishTitle,
     jname,
     poster,
     bannerImage,
@@ -638,13 +667,52 @@ export async function getAnimeDetailsViaKitsu(
     trailerId: attr.youtubeVideoId || null,
   };
 
-  // Step 5: Derive TMDB show ID & season mapping
+  // Step 5: Derive TMDB show/movie ID, English title fallback, logo & season mapping
   const isMovieFormat = subtype === "MOVIE";
-  if (!tmdbId && !isMovieFormat) {
+  if (!tmdbId) {
     try {
-      tmdbId = await searchTmdbShow(animeItem.name, animeItem.seasonYear || undefined);
-      if (!tmdbId && animeItem.jname) {
-        tmdbId = await searchTmdbShow(animeItem.jname, animeItem.seasonYear || undefined);
+      if (isMovieFormat) {
+        tmdbId = await searchTmdbMovie(animeItem.name, animeItem.seasonYear || undefined);
+        if (!tmdbId && animeItem.jname) {
+          tmdbId = await searchTmdbMovie(animeItem.jname, animeItem.seasonYear || undefined);
+        }
+      } else {
+        tmdbId = await searchTmdbShow(animeItem.name, animeItem.seasonYear || undefined);
+        if (!tmdbId && animeItem.jname) {
+          tmdbId = await searchTmdbShow(animeItem.jname, animeItem.seasonYear || undefined);
+        }
+      }
+    } catch {}
+  }
+
+  // Enrich with TMDB English title & logo when TMDB ID is available (especially when Kitsu only had Romaji)
+  if (tmdbId) {
+    try {
+      const needShowData = !animeItem.hasEnglishTitle || isLikelyJapaneseScript(animeItem.name) || !animeItem.bannerImage;
+      const [imgRes, showData] = await Promise.race([
+        Promise.all([
+          tmdbFetch(`/${isMovieFormat ? "movie" : "tv"}/${tmdbId}/images`, { include_image_language: "en,null,ja" }).catch(() => null),
+          needShowData ? tmdbFetch(`/${isMovieFormat ? "movie" : "tv"}/${tmdbId}`).catch(() => null) : Promise.resolve(null),
+        ]),
+        new Promise<[any, any]>((resolve) => setTimeout(() => resolve([null, null]), 900)),
+      ]);
+      const logos = (imgRes as any)?.logos || [];
+      if (logos.length) {
+        const logo = logos.find((l: any) => l.iso_639_1 === "en" && l.file_path)
+          || logos.find((l: any) => !l.iso_639_1 && l.file_path)
+          || logos[0];
+        if (logo?.file_path) animeItem.logoUrl = `https://image.tmdb.org/t/p/w500${logo.file_path}`;
+      }
+      if ((showData as any)?.backdrop_path && !animeItem.bannerImage) {
+        animeItem.backdrop = `https://image.tmdb.org/t/p/original${(showData as any).backdrop_path}`;
+        animeItem.bannerImage = animeItem.backdrop;
+      }
+      if (!animeItem.hasEnglishTitle || isLikelyJapaneseScript(animeItem.name)) {
+        const tmdbEnglish = pickValidEnglishTitle((showData as any)?.name, (showData as any)?.title);
+        if (tmdbEnglish) {
+          animeItem.name = tmdbEnglish;
+          animeItem.hasEnglishTitle = true;
+        }
       }
     } catch {}
   }
@@ -726,7 +794,7 @@ export async function getAnimeDetailsViaKitsu(
         return {
           id: finalId as any,
           idMal: relMalId,
-          title: rAttr.titles?.en || rAttr.canonicalTitle || rAttr.titles?.en_jp || "Related",
+          title: pickKitsuEnglishTitle(rAttr, "Related").title,
           episodes: rSubtype === "MOVIE" ? 1 : (rAttr.episodeCount || null),
           season: rSeason,
           seasonYear: rYear,
@@ -1153,7 +1221,7 @@ export async function discoverFranchiseNodesViaKitsu(title: string, currentKitsu
     return {
       id: anilistId ? anilistId : (`kitsu-${kId}` as any),
       idMal: malId,
-      title: attr.titles?.en || attr.canonicalTitle || attr.titles?.en_jp || "Related",
+      title: pickKitsuEnglishTitle(attr, "Related").title,
       episodes: isMovie ? 1 : (attr.episodeCount || null),
       seasonYear: year,
       status,

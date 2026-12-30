@@ -14,6 +14,7 @@ export interface AnimeItem {
   idMal?: string | null;
   isAdult?: boolean;
   name: string;
+  hasEnglishTitle?: boolean;
   jname?: string | null;
   poster: string;
   bannerImage?: string | null;
@@ -316,6 +317,23 @@ export function cleanAnimeDescription(html?: string | null): string {
     .trim();
 }
 
+const JAPANESE_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/;
+
+export function isLikelyJapaneseScript(str?: string | null): boolean {
+  if (!str || typeof str !== "string") return false;
+  return JAPANESE_SCRIPT_RE.test(str);
+}
+
+export function pickValidEnglishTitle(...candidates: Array<string | null | undefined>): string | null {
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const cleaned = raw.trim();
+    if (!cleaned) continue;
+    if (!isLikelyJapaneseScript(cleaned)) return cleaned;
+  }
+  return null;
+}
+
 function transformAniList(media: any): AnimeItem | null {
   if (media?.isAdult) return null;
   let status = media.status || null;
@@ -340,11 +358,14 @@ function transformAniList(media: any): AnimeItem | null {
         }))
     : null;
 
+  const englishTitle = pickValidEnglishTitle(media.title?.english);
+
   return {
     id: String(media.id),
     idMal: media.idMal ? String(media.idMal) : null,
     isAdult: media.isAdult || false,
-    name: media.title?.english || media.title?.romaji || "",
+    name: englishTitle || media.title?.romaji || media.title?.native || "",
+    hasEnglishTitle: Boolean(englishTitle),
     jname: media.title?.native || null,
     poster: media.coverImage?.extraLarge || media.coverImage?.large || "",
     bannerImage: media.bannerImage || null,
@@ -952,6 +973,20 @@ export async function getAnimeDetails(
   const anime = transformAniList(media);
   if (!anime) return null;
 
+  // If AniList lacked an English title (or returned Japanese script), prefer curated/AniZip English titles first.
+  if (!anime.hasEnglishTitle || isLikelyJapaneseScript(anime.name)) {
+    const upgraded = pickValidEnglishTitle(
+      (curated as any)?.title,
+      aniZip?.titles?.en,
+      aniZip?.titles?.["en-us"],
+      aniZip?.titles?.en_us
+    );
+    if (upgraded) {
+      anime.name = upgraded;
+      anime.hasEnglishTitle = true;
+    }
+  }
+
   const isMovie = anime.format === "MOVIE" || anime.type === "MOVIE";
 
   // Resolve TMDB ID
@@ -1071,14 +1106,15 @@ export async function getAnimeDetails(
     return { ...s, tmdbId: tid, tmdbSeasonNumber: sNum, episodeOffset: offset, coverImage: s.coverImage || anime.poster, bannerImage: s.bannerImage || anime.bannerImage };
   });
 
-  // Fetch TMDB logo + backdrop in parallel (tightly time-boxed: client useMediaLogo also resolves logos asynchronously).
+  // Fetch TMDB logo + backdrop (+ English title if AniList/AniZip lacked one) in parallel
   if (tmdbId) {
     try {
-      const artworkBudgetMs = anime.bannerImage ? 350 : 700;
+      const needShowData = !anime.bannerImage || !anime.hasEnglishTitle || isLikelyJapaneseScript(anime.name);
+      const artworkBudgetMs = needShowData ? 750 : 350;
       const [imgRes, showData] = await withDeadline<[any, any]>(
         Promise.all([
           tmdbFetch(`/${isMovie ? "movie" : "tv"}/${tmdbId}/images`, { include_image_language: "en,null,ja" }).catch(() => null),
-          !anime.bannerImage ? tmdbFetch(`/${isMovie ? "movie" : "tv"}/${tmdbId}`).catch(() => null) : Promise.resolve(null),
+          needShowData ? tmdbFetch(`/${isMovie ? "movie" : "tv"}/${tmdbId}`).catch(() => null) : Promise.resolve(null),
         ]),
         artworkBudgetMs,
         [null, null]
@@ -1094,9 +1130,30 @@ export async function getAnimeDetails(
         anime.backdrop = `https://image.tmdb.org/t/p/original${(showData as any).backdrop_path}`;
         anime.bannerImage = anime.backdrop;
       }
+      if (!anime.hasEnglishTitle || isLikelyJapaneseScript(anime.name)) {
+        const tmdbEnglish = pickValidEnglishTitle((showData as any)?.name, (showData as any)?.title);
+        if (tmdbEnglish) {
+          anime.name = tmdbEnglish;
+          anime.hasEnglishTitle = true;
+        }
+      }
     } catch {}
   } else if (anime.bannerImage) {
     anime.backdrop = anime.bannerImage;
+  }
+
+  // Ensure the active entry in franchiseNodes and mappedSeasons carries the resolved English title
+  if (anime.hasEnglishTitle && anime.name) {
+    for (const node of franchiseNodes) {
+      if (String(node.id) === String(numId) && (!node.title || isLikelyJapaneseScript(node.title) || node.title === media.title?.romaji || node.title === media.title?.native)) {
+        node.title = anime.name;
+      }
+    }
+    for (const season of mappedSeasons) {
+      if (String(season.id) === String(numId) && (!season.name || isLikelyJapaneseScript(season.name) || season.name === media.title?.romaji || season.name === media.title?.native)) {
+        season.name = anime.name;
+      }
+    }
   }
 
   const activeSeason = mappedSeasons.find(s => String(s.id) === String(numId)) || mappedSeasons[0];

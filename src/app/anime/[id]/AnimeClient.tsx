@@ -49,6 +49,7 @@ interface AnimeDetail {
   id: string;
   idMal?: string | null;
   name: string;
+  hasEnglishTitle?: boolean;
   jname?: string | null;
   poster: string;
   description?: string;
@@ -125,6 +126,12 @@ interface SeasonLoadHints {
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
+
+const JAPANESE_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/;
+
+function isLikelyJapaneseText(str?: string | null): boolean {
+  return Boolean(str && typeof str === "string" && JAPANESE_SCRIPT_RE.test(str));
+}
 
 export function getSafeAnimeTitle(raw: any): string {
   if (!raw) return "";
@@ -484,7 +491,13 @@ async function clientFetchAnimeFallback(
         const json = await res.json();
         const media = json?.data?.Media;
         if (media) {
-          const title = getSafeAnimeTitle(media.title?.english || media.title?.romaji || media.title?.native || "Anime");
+          const englishTitle =
+            typeof media.title?.english === "string" &&
+            media.title.english.trim() &&
+            !isLikelyJapaneseText(media.title.english)
+              ? media.title.english.trim()
+              : null;
+          const title = getSafeAnimeTitle(englishTitle || media.title?.romaji || media.title?.native || "Anime");
           const poster = media.coverImage?.extraLarge || media.coverImage?.large || "";
           const banner = media.bannerImage || null;
           const isMovie = media.format === "MOVIE";
@@ -541,6 +554,7 @@ async function clientFetchAnimeFallback(
             id: String(media.id),
             idMal: media.idMal ? String(media.idMal) : null,
             name: title,
+            hasEnglishTitle: Boolean(englishTitle),
             jname: media.title?.native || null,
             poster,
             bannerImage: banner,
@@ -594,7 +608,10 @@ async function clientFetchAnimeFallback(
         const kData = kJson?.data;
         if (kData) {
           const attr = kData.attributes || {};
-          const title = getSafeAnimeTitle(attr.titles?.en || attr.canonicalTitle || attr.titles?.en_jp || "Anime");
+          const kitsuEnglish = [attr.titles?.en, attr.titles?.en_us, attr.titles?.en_gb]
+            .find((t) => typeof t === "string" && t.trim() && !isLikelyJapaneseText(t))
+            ?.trim() || null;
+          const title = getSafeAnimeTitle(kitsuEnglish || attr.canonicalTitle || attr.titles?.en_jp || "Anime");
           const poster = attr.posterImage?.large || attr.posterImage?.original || "";
           const banner = attr.coverImage?.large || attr.coverImage?.original || null;
           const eps = attr.episodeCount || 1;
@@ -614,6 +631,7 @@ async function clientFetchAnimeFallback(
           const anime: AnimeDetail = {
             id: `kitsu-${kData.id}`,
             name: title,
+            hasEnglishTitle: Boolean(kitsuEnglish),
             jname: attr.titles?.ja_jp || null,
             poster,
             bannerImage: banner,
@@ -652,7 +670,10 @@ async function clientFetchAnimeFallback(
       if (azRes.ok) {
         const az = await azRes.json();
         const titles = az?.titles || {};
-        const title = getSafeAnimeTitle(titles.en || titles["x-jat"] || titles.ja || az?.mappings?.canonicalTitle || "Anime");
+        const azEnglish = [titles.en, titles["en-us"], titles.en_us]
+          .find((t) => typeof t === "string" && t.trim() && !isLikelyJapaneseText(t))
+          ?.trim() || null;
+        const title = getSafeAnimeTitle(azEnglish || titles["x-jat"] || az?.mappings?.canonicalTitle || titles.ja || "Anime");
         const poster = az?.images?.[0]?.url || "";
         const eps = az?.episodes ? Object.keys(az.episodes).length : 12;
 
@@ -669,6 +690,7 @@ async function clientFetchAnimeFallback(
         const anime: AnimeDetail = {
           id: idStr,
           name: title,
+          hasEnglishTitle: Boolean(azEnglish),
           jname: titles.ja || null,
           poster,
           bannerImage: null,
@@ -977,13 +999,18 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   // ── Derived: logo, banner, title ─────────────────────────────────────────
   const animeTitle = getSafeAnimeTitle(anime?.name || (anime as any)?.title || "");
   const effectiveInitialLogo = (initialData as any)?.logoUrl || (anime as any)?.logoUrl || null;
-  const { logoUrl } = useMediaLogo(
+  const { logoUrl, matchedTitle: tmdbMatchedTitle } = useMediaLogo(
     anime ? id : "",
     "anime",
     anime ? animeTitle : "",
     effectiveInitialLogo
   );
   const effectiveLogo = (anime as any)?.logoUrl || (initialData as any)?.logoUrl || logoUrl;
+  const [logoImgError, setLogoImgError] = useState(false);
+
+  useEffect(() => {
+    setLogoImgError(false);
+  }, [effectiveLogo, id]);
 
   const seasons = useMemo(() => anime?.seasons || [], [anime]);
   const currentSeason = useMemo(() => seasons.find(s => String(s.id) === String(currentSeasonId)) || null, [seasons, currentSeasonId]);
@@ -1009,7 +1036,34 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
   }, [seasons, franchiseNodes, currentSeasonId]);
 
   const displayPoster = (currentSeasonInfo as any)?.coverImage || (currentSeason as any)?.coverImage || anime?.poster || "";
-  const displayTitle = getSafeAnimeTitle((currentSeasonInfo as any)?.title || (currentSeasonInfo as any)?.name || currentSeason?.name || anime?.name || "");
+  const isViewingMainSeason =
+    !currentSeasonId ||
+    String(currentSeasonId) === String(anime?.id || "") ||
+    String(currentSeasonId) === String(id || "");
+  const rawSeasonTitle = getSafeAnimeTitle(
+    (currentSeasonInfo as any)?.title || (currentSeasonInfo as any)?.name || currentSeason?.name || ""
+  );
+  const rawAnimeTitle = getSafeAnimeTitle(anime?.name || "");
+  const rawTmdbTitle = getSafeAnimeTitle(tmdbMatchedTitle || "");
+  const displayTitle = (() => {
+    // Prefer the confirmed English title for the primary anime entry so Kitsu/Romaji season nodes never override it.
+    if (isViewingMainSeason && anime?.hasEnglishTitle && rawAnimeTitle && !isLikelyJapaneseText(rawAnimeTitle)) {
+      return rawAnimeTitle;
+    }
+    if (isViewingMainSeason && !anime?.hasEnglishTitle && rawTmdbTitle && !isLikelyJapaneseText(rawTmdbTitle)) {
+      return rawTmdbTitle;
+    }
+    if (rawSeasonTitle && !isLikelyJapaneseText(rawSeasonTitle)) {
+      return rawSeasonTitle;
+    }
+    if (rawAnimeTitle && !isLikelyJapaneseText(rawAnimeTitle)) {
+      return rawAnimeTitle;
+    }
+    if (rawTmdbTitle && !isLikelyJapaneseText(rawTmdbTitle)) {
+      return rawTmdbTitle;
+    }
+    return rawSeasonTitle || rawAnimeTitle || "";
+  })();
   const displayYear = (currentSeasonInfo as any)?.seasonYear || currentSeason?.seasonYear || anime?.seasonYear || null;
   const displayFormat = getSafeAnimeTitle((currentSeasonInfo as any)?.format || (currentSeasonInfo as any)?.type || anime?.format || anime?.type || "Anime");
   const displayStatus = getSafeAnimeTitle(currentSeason?.status || (currentSeasonInfo as any)?.status || anime?.status || "");
@@ -1975,6 +2029,28 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
 
       const a = metaData.data.anime as AnimeDetail;
       if (!a.logoUrl && effectiveLogo) a.logoUrl = effectiveLogo;
+
+      // Preserve the English title shown on the homepage/browse card if the server fell back to Romaji/Japanese.
+      const cachedPreview = getAnimePreview(id);
+      const previewTitle = getSafeAnimeTitle(cachedPreview?.name || "");
+      const previewIsEnglish = Boolean(
+        previewTitle &&
+        !isLikelyJapaneseText(previewTitle) &&
+        (cachedPreview?.hasEnglishTitle === true || (!a.hasEnglishTitle && previewTitle.toLowerCase() !== getSafeAnimeTitle(a.name).toLowerCase()))
+      );
+      if ((!a.hasEnglishTitle || isLikelyJapaneseText(a.name)) && previewIsEnglish) {
+        const oldName = a.name;
+        a.name = previewTitle;
+        a.hasEnglishTitle = true;
+        if (Array.isArray(a.seasons)) {
+          a.seasons = a.seasons.map((s) =>
+            (String(s.id) === String(a.id) || String(s.id) === String(id)) && (!s.name || s.name === oldName || isLikelyJapaneseText(s.name))
+              ? { ...s, name: previewTitle }
+              : s
+          );
+        }
+      }
+
       animeStatusRef.current = a.status || null;
 
       animeRef.current = a;
@@ -1982,11 +2058,68 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
       setSettledMetaId(id);
       setIsLoading(false);
 
+      // If we still don't have a confirmed English title (e.g. direct URL load when edge AniList was throttled),
+      // query AniList directly from the browser's residential IP to upgrade the title to English.
+      const numericAnilistId = !String(a.id || id).startsWith("kitsu-")
+        ? parseInt(String(a.id || id).replace(/\D/g, ""), 10)
+        : NaN;
+      if ((!a.hasEnglishTitle || isLikelyJapaneseText(a.name)) && !isNaN(numericAnilistId) && numericAnilistId > 0) {
+        fetch("https://graphql.anilist.co", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            query: `query ($id: Int) { Media(id: $id, type: ANIME) { title { english romaji } } }`,
+            variables: { id: numericAnilistId },
+          }),
+          signal: abortController.signal,
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((json) => {
+            if (cancelled) return;
+            const en = json?.data?.Media?.title?.english;
+            if (typeof en === "string" && en.trim() && !isLikelyJapaneseText(en)) {
+              const cleanEn = en.trim();
+              setAnime((prev) => {
+                if (!prev) return prev;
+                const oldName = prev.name;
+                const updatedSeasons = Array.isArray(prev.seasons)
+                  ? prev.seasons.map((s) =>
+                      (String(s.id) === String(prev.id) || String(s.id) === String(id)) &&
+                      (!s.name || s.name === oldName || isLikelyJapaneseText(s.name))
+                        ? { ...s, name: cleanEn }
+                        : s
+                    )
+                  : prev.seasons;
+                const nextAnime = { ...prev, name: cleanEn, hasEnglishTitle: true, seasons: updatedSeasons };
+                animeRef.current = nextAnime;
+                return nextAnime;
+              });
+              setFranchiseNodes((prev) =>
+                prev.map((n) =>
+                  String(n.id) === String(numericAnilistId) || String(n.id) === String(id)
+                    ? { ...n, title: cleanEn }
+                    : n
+                )
+              );
+            }
+          })
+          .catch(() => {});
+      }
+
       const cachedNodes = FRANCHISE_CACHE.get(String(id));
-      const newNodes =
+      const rawNewNodes =
         metaData.data.franchiseNodes?.length > 1
           ? metaData.data.franchiseNodes
           : (cachedNodes && cachedNodes.length > 1 ? cachedNodes : []);
+      const newNodes =
+        a.hasEnglishTitle && a.name
+          ? rawNewNodes.map((n: FranchiseNode) =>
+              (String(n.id) === String(a.id) || String(n.id) === String(id)) &&
+              (!n.title || isLikelyJapaneseText(n.title))
+                ? { ...n, title: a.name }
+                : n
+            )
+          : rawNewNodes;
       if (newNodes?.length > 1) {
         franchiseNodesRef.current = newNodes;
         setFranchiseNodes(newNodes);
@@ -2621,11 +2754,12 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                       <div className="order-2 min-w-0 space-y-2.5 sm:space-y-3.5 md:col-start-2 md:row-span-2 md:row-start-1 md:self-start md:pt-1 xl:row-span-1">
                         <div>
                           <h1 className="sr-only">{displayTitle}</h1>
-                          {effectiveLogo ? (
+                          {effectiveLogo && !logoImgError ? (
                             <div className="mb-2 max-w-[260px] sm:max-w-[320px] md:max-w-[390px] lg:max-w-[430px]">
                               <img
                                 src={effectiveLogo}
                                 alt={displayTitle}
+                                onError={() => setLogoImgError(true)}
                                 className="max-h-14 w-auto object-contain object-left drop-shadow-[0_6px_30px_rgba(0,0,0,0.95)] sm:max-h-16 md:max-h-20 lg:max-h-24"
                               />
                               {displayTitle && anime?.name && displayTitle.toLowerCase() !== getSafeAnimeTitle(anime.name).toLowerCase() ? (
@@ -2804,7 +2938,7 @@ export default function AnimeClient({ initialData }: { initialData?: any | null 
                         </span>
                       </div>
                       <p
-                        className="truncate pb-2.5 text-sm font-bold text-white/90"
+                        className="break-words whitespace-normal pb-2.5 text-sm font-bold leading-snug text-white/90"
                         title={displayTitle || getSafeAnimeTitle(anime.name)}
                       >
                         {displayTitle || getSafeAnimeTitle(anime.name)}

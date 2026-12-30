@@ -169,6 +169,7 @@ export async function GET(request: NextRequest) {
               backdropUrl: matchedCand?.backdrop_path ? `https://image.tmdb.org/t/p/original${matchedCand.backdrop_path}` : null,
               posterUrl: matchedCand?.poster_path ? `https://image.tmdb.org/t/p/w780${matchedCand.poster_path}` : null,
               tmdbId: matchedCand?.id || null,
+              matchedTitle: matchedCand?.name || null,
             }, { headers: cacheHeaders(86400 * 30) });
           } else {
             // Even if no clear logo image exists on TMDB, return the matched artwork so hero has a proper backdrop
@@ -179,6 +180,7 @@ export async function GET(request: NextRequest) {
                 backdropUrl: bestCand.backdrop_path ? `https://image.tmdb.org/t/p/original${bestCand.backdrop_path}` : null,
                 posterUrl: bestCand.poster_path ? `https://image.tmdb.org/t/p/w780${bestCand.poster_path}` : null,
                 tmdbId: bestCand.id || null,
+                matchedTitle: bestCand.name || null,
               }, { headers: cacheHeaders(86400 * 30) });
             }
           }
