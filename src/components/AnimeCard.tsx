@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Star, Play } from "lucide-react";
 import { memo, useCallback, useState, useEffect, useRef } from "react";
-import { preloadAnimePageData, cacheAnimePreview } from "@/lib/anime-cache";
+import { cacheAnimePreview } from "@/lib/anime-cache";
 
 export interface AnimeItem {
   id: string;
@@ -49,8 +49,8 @@ export const AnimeCard = memo(function AnimeCard({ item, index = 0, rank, priori
   const [imageError, setImageError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const preloadingRef = useRef<string | null>(null);
-  const warmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchedIdRef = useRef<string | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subCount = typeof (item as any).episodes === "number" ? (item as any).episodes : (item.episodes?.sub ?? null);
   const dubCount = item.episodes?.dub ?? null;
 
@@ -93,30 +93,30 @@ export const AnimeCard = memo(function AnimeCard({ item, index = 0, rank, priori
     }
   };
 
-  const handlePreload = useCallback(() => {
+  const prefetchRouteAndSeed = useCallback(() => {
     if (typeof window === "undefined" || !item?.id) return;
-    if (preloadingRef.current === item.id) return;
-    preloadingRef.current = item.id;
-    preloadAnimePageData(item.id, item);
+    cacheAnimePreview(item.id, item);
+    if (prefetchedIdRef.current === item.id) return;
+    prefetchedIdRef.current = item.id;
     router.prefetch(`/anime/${item.id}`);
   }, [item, router]);
 
-  const schedulePreload = useCallback(() => {
-    if (preloadingRef.current === item?.id || warmTimerRef.current) return;
-    warmTimerRef.current = setTimeout(() => {
-      warmTimerRef.current = null;
-      handlePreload();
-    }, 65);
-  }, [item?.id, handlePreload]);
+  const handleMouseEnter = useCallback(() => {
+    if (!item?.id || prefetchedIdRef.current === item.id || hoverTimerRef.current) return;
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      prefetchRouteAndSeed();
+    }, 120);
+  }, [item?.id, prefetchRouteAndSeed]);
 
-  const cancelScheduledPreload = useCallback(() => {
-    if (warmTimerRef.current) {
-      clearTimeout(warmTimerRef.current);
-      warmTimerRef.current = null;
+  const handleMouseLeave = useCallback(() => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
     }
   }, []);
 
-  useEffect(() => cancelScheduledPreload, [cancelScheduledPreload]);
+  useEffect(() => handleMouseLeave, [handleMouseLeave]);
 
   const handleClick = useCallback(() => {
     if (item?.id) {
@@ -132,8 +132,10 @@ export const AnimeCard = memo(function AnimeCard({ item, index = 0, rank, priori
       <Link
         href={`/anime/${item.id}`}
         prefetch={false}
-        onTouchStart={handlePreload}
-        onPointerDown={handlePreload}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onTouchStart={prefetchRouteAndSeed}
+        onPointerDown={prefetchRouteAndSeed}
         onClick={handleClick}
         className={`group relative block shrink-0 transition-all duration-300 ease-out hover:scale-[1.02] hover:-translate-y-2 hover:z-20 focus:outline-none hover:will-change-transform ${
           rank ? "w-[155px] sm:w-[185px] md:w-[212px] lg:w-[230px]" : "w-full"

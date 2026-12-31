@@ -149,13 +149,17 @@ function buildEpisodesPreloadUrl(cleanId: string, metaData: any): { seasonId: st
   const offQ = effectiveOffset != null ? `&episodeOffset=${effectiveOffset}` : "";
   const nameQ = sName ? `&seasonName=${encodeURIComponent(sName)}` : "";
   const totQ = sTot > 0 && sTot !== 1500 ? `&totalEpisodes=${sTot}` : "";
+  const sStatus = String(activeSeason?.status || a.status || "").trim();
+  const sFormat = String(activeSeason?.format || a.format || "").trim();
+  const statusQ = sStatus ? `&status=${encodeURIComponent(sStatus)}` : "";
+  const formatQ = sFormat ? `&format=${encodeURIComponent(sFormat)}` : "";
   const isOngoingUnknown =
-    String(activeSeason?.status || a.status || "").toUpperCase().includes("RELEASING") && (!sTot || sTot === 1500);
+    sStatus.toUpperCase().includes("RELEASING") && (!sTot || sTot === 1500);
   const rangeQ = (sTot > 60 || isOngoingUnknown) ? `&epStart=1&epEnd=50` : `&autoPaginate=1`;
 
   return {
     seasonId,
-    url: `/api/anime/${encodeURIComponent(cleanId)}/episodes?seasonId=${encodeURIComponent(seasonId)}${tmdbQ}${tsQ}${offQ}${nameQ}${totQ}${rangeQ}&v=${ANIME_API_VERSION}`,
+    url: `/api/anime/${encodeURIComponent(cleanId)}/episodes?seasonId=${encodeURIComponent(seasonId)}${tmdbQ}${tsQ}${offQ}${nameQ}${totQ}${statusQ}${formatQ}${rangeQ}&v=${ANIME_API_VERSION}`,
   };
 }
 

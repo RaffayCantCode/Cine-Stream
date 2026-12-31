@@ -302,23 +302,45 @@ export interface TmdbSeason {
   episodes: TmdbEpisodeData[];
 }
 
-export function getCleanBaseTitle(title: string): string {
-  let base = title
-    .replace(/\s+(?:[0-9]+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+season\b/i, "")
-    .replace(/\s+[0-9]+(?:st|nd|rd|th)\s*(?:[-–—&]\s*[0-9]+(?:st|nd|rd|th)\s+)?stage\b/i, "")
-    .replace(/\s+season\s+[0-9]+\b/i, "")
-    .replace(/\s+s[0-9]+\b/i, "")
-    .replace(/\s+part\s+[0-9]+\b/i, "")
-    .replace(/\s+cour\s+[0-9]+\b/i, "")
-    .replace(/\s+stage\s+[0-9]+\b/i, "")
-    .replace(/\s+final\s+season\b/i, "")
-    .replace(/\s+第\s*[0-9]+\s*期/g, "")
-    .trim();
+// Titles whose colon / punctuation is an integral part of the base name and must NOT be truncated at ":"
+const PROTECTED_COLON_PREFIX_RE =
+  /^(?:re:\s*\S+|86:\s*eighty-?six|kaguya-sama:\s*love\s+is\s+war|steins;\s*gate|fate\/stay\s+night|fate\/zero|fate\/apocrypha|fate\/grand\s+order|fate\/strange\s+fake|dr\.\s*stone|d\.gray-man|psycho-pass)/i;
 
-  const parts = base.split(/\s+-\s+|:\s*|：\s*|–\s*/);
-  if (parts.length > 1) {
-    const firstPart = parts[0].trim();
-    if (firstPart.length > 2) {
+function stripSeasonSuffixes(title: string): string {
+  return (title || "")
+    .replace(/\s*\((?:tv|movie|ova|special|ona|\d{4})\)\s*$/i, "")
+    .replace(/\s+(?:[0-9]+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+season\b.*$/i, "")
+    .replace(/\s+[0-9]+(?:st|nd|rd|th)\s*(?:[-–—&]\s*[0-9]+(?:st|nd|rd|th)\s+)?stage\b.*$/i, "")
+    .replace(/\s+season\s+[0-9]+\b.*$/i, "")
+    .replace(/\s+s[0-9]+\b.*$/i, "")
+    .replace(/\s+part\s+[0-9]+\b.*$/i, "")
+    .replace(/\s+cour\s+[0-9]+\b.*$/i, "")
+    .replace(/\s+stage\s+[0-9]+\b.*$/i, "")
+    .replace(/\s+(?:the\s+)?final\s+season\b.*$/i, "")
+    .replace(/\s+第\s*[0-9]+\s*期.*$/g, "")
+    .trim();
+}
+
+export function getCleanBaseTitle(title: string): string {
+  let base = stripSeasonSuffixes(title);
+  if (!base) return (title || "").trim();
+
+  // Protect colon/punctuation-integral titles (Re:Zero, 86: Eighty-Six, Kaguya-sama: Love Is War, Steins;Gate, Fate/stay night)
+  const protectedMatch = base.match(PROTECTED_COLON_PREFIX_RE);
+  if (protectedMatch) {
+    return protectedMatch[0].trim();
+  }
+
+  // Split on subtitle separators only when the leading segment is a substantial standalone title
+  const dashParts = base.split(/\s+[-–—]\s+/);
+  if (dashParts.length > 1 && dashParts[0].trim().length >= 4) {
+    base = dashParts[0].trim();
+  }
+
+  const colonParts = base.split(/:\s+|：\s*/);
+  if (colonParts.length > 1) {
+    const firstPart = colonParts[0].trim();
+    if (firstPart.length >= 4 && !/^\d+$/.test(firstPart) && !/^re$/i.test(firstPart)) {
       base = firstPart;
     }
   }
@@ -348,10 +370,18 @@ function nameMatches(searchName: string, tmdbName: string): boolean {
   return ratio >= 0.75;
 }
 
+function showNameMatches(query: string, show: any): boolean {
+  if (!show) return false;
+  if (show.name && nameMatches(query, show.name)) return true;
+  if (show.original_name && nameMatches(query, show.original_name)) return true;
+  return false;
+}
+
 export async function searchTmdbShow(name: string, year?: number): Promise<number | null> {
   try {
+    const strippedFull = stripSeasonSuffixes(name);
     const baseTitle = getCleanBaseTitle(name);
-    const queries: string[] = [baseTitle, name];
+    const queries: string[] = [strippedFull, baseTitle, name];
     const words = baseTitle.replace(/[^\p{L}\p{N}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
     if (words.length >= 5) {
       queries.push(words.slice(0, 3).join(" "));
@@ -363,32 +393,33 @@ export async function searchTmdbShow(name: string, year?: number): Promise<numbe
 
     for (const query of queries) {
       if (!query) continue;
-      const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, "").trim();
+      const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       if (!cleanQuery || seenQ.has(cleanQuery.toLowerCase())) continue;
       seenQ.add(cleanQuery.toLowerCase());
-      
+
       const params: Record<string, string> = { query: cleanQuery, language: "en-US" };
       const data = await tmdbFetch("/search/tv", params) as { results?: any[] };
       if (data?.results?.length) {
-        results = data.results;
-        queryUsed = query;
-        break;
+        // Keep searching if this query only returned live-action (non-animation) results
+        const animHits = data.results.filter((r: any) => Array.isArray(r.genre_ids) && r.genre_ids.includes(16));
+        if (animHits.length > 0) {
+          results = animHits;
+          queryUsed = query;
+          break;
+        }
       }
     }
 
+    // Strictly require Animation (genre ID 16) so obscure anime NEVER match random live-action TV shows
     if (results.length === 0) return null;
 
-    // Prioritize animation results (genre ID 16) to avoid matching live-action adaptations of anime series
-    const animationResults = results.filter(r => r.genre_ids?.includes(16));
-    const animPool = animationResults.length > 0 ? animationResults : results;
+    const japaneseResults = results.filter((r: any) => r.original_language === "ja");
+    // Allow non-Japanese animation (e.g. Donghua zh/cn, Korean ko) ONLY when it still has genre 16
+    const candidatePool = japaneseResults.length > 0 ? japaneseResults : results;
 
-    // Prefer Japanese-language results within the animation pool
-    const japaneseResults = animPool.filter(r => r.original_language === "ja");
-    const candidatePool = japaneseResults.length > 0 ? japaneseResults : animPool;
-
-    // First pass: Japanese name match + year match
+    // Pass 1: animation name match + year match (±1 year)
     for (const show of candidatePool) {
-      if (!nameMatches(queryUsed, show.name)) continue;
+      if (!showNameMatches(queryUsed, show)) continue;
       if (year) {
         const showYear = show.first_air_date ? parseInt(show.first_air_date.slice(0, 4), 10) : 0;
         if (showYear && Math.abs(showYear - year) <= 1) {
@@ -399,22 +430,14 @@ export async function searchTmdbShow(name: string, year?: number): Promise<numbe
       }
     }
 
-    // Second pass: Japanese name match only (relax year)
+    // Pass 2: animation name match only (relax year — e.g., sequel season starting years after S1)
     for (const show of candidatePool) {
-      if (nameMatches(queryUsed, show.name)) {
+      if (showNameMatches(queryUsed, show)) {
         return show.id;
       }
     }
 
-    // Third pass: non-Japanese results only if nothing Japanese matched
-    if (japaneseResults.length === 0) {
-      for (const show of results) {
-        if (nameMatches(queryUsed, show.name)) {
-          return show.id;
-        }
-      }
-    }
-
+    // Pass 3 intentionally removed: never fall back to non-animation / live-action TV shows.
     return null;
   } catch {
     return null;
@@ -423,39 +446,43 @@ export async function searchTmdbShow(name: string, year?: number): Promise<numbe
 
 export async function searchTmdbMovie(name: string, year?: number): Promise<number | null> {
   try {
+    const strippedFull = stripSeasonSuffixes(name);
     const baseTitle = getCleanBaseTitle(name);
-    const queries = [baseTitle, name];
+    const queries = [strippedFull, baseTitle, name];
+    const seenQ = new Set<string>();
     let results: any[] = [];
     let queryUsed = "";
 
     for (const query of queries) {
       if (!query) continue;
-      const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, "").trim();
-      if (!cleanQuery) continue;
-      
+      const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+      if (!cleanQuery || seenQ.has(cleanQuery.toLowerCase())) continue;
+      seenQ.add(cleanQuery.toLowerCase());
+
       const params: Record<string, string> = { query: cleanQuery, language: "en-US" };
       const data = await tmdbFetch("/search/movie", params) as { results?: any[] };
       if (data?.results?.length) {
-        results = data.results;
-        queryUsed = query;
-        break;
+        const animHits = data.results.filter((r: any) => Array.isArray(r.genre_ids) && r.genre_ids.includes(16));
+        if (animHits.length > 0) {
+          results = animHits;
+          queryUsed = query;
+          break;
+        }
       }
     }
 
     if (results.length === 0) return null;
 
-    // Prioritize animation results (genre ID 16)
-    const animationResults = results.filter(r => r.genre_ids?.includes(16));
-    const animPool = animationResults.length > 0 ? animationResults : results;
+    const japaneseResults = results.filter((r: any) => r.original_language === "ja");
+    const candidatePool = japaneseResults.length > 0 ? japaneseResults : results;
 
-    // Prefer Japanese-language results within the animation pool
-    const japaneseResults = animPool.filter(r => r.original_language === "ja");
-    const candidatePool = japaneseResults.length > 0 ? japaneseResults : animPool;
+    const movieNameMatches = (movie: any) =>
+      (movie.title && nameMatches(queryUsed, movie.title)) ||
+      (movie.original_title && nameMatches(queryUsed, movie.original_title));
 
-    // First pass: title match + year match
+    // Pass 1: title match + year match
     for (const movie of candidatePool) {
-      const movieTitle = movie.title || movie.original_title || "";
-      if (!nameMatches(queryUsed, movieTitle)) continue;
+      if (!movieNameMatches(movie)) continue;
       if (year) {
         const movieYear = movie.release_date ? parseInt(movie.release_date.slice(0, 4), 10) : 0;
         if (movieYear && Math.abs(movieYear - year) <= 1) {
@@ -466,16 +493,11 @@ export async function searchTmdbMovie(name: string, year?: number): Promise<numb
       }
     }
 
-    // Second pass: title match only
+    // Pass 2: title match only
     for (const movie of candidatePool) {
-      const movieTitle = movie.title || movie.original_title || "";
-      if (nameMatches(queryUsed, movieTitle)) {
+      if (movieNameMatches(movie)) {
         return movie.id;
       }
-    }
-
-    if (candidatePool.length > 0 && candidatePool[0]?.id) {
-      return candidatePool[0].id;
     }
 
     return null;

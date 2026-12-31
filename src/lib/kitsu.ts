@@ -1,17 +1,21 @@
-import { 
-  DEFAULT_FETCH_USER_AGENT, 
-  cleanAnimeDescription, 
-  buildSeasonList, 
-  parseSeasonNumberFromTitle, 
+import {
+  DEFAULT_FETCH_USER_AGENT,
+  cleanAnimeDescription,
+  buildSeasonList,
   fetchEpisodesFromAniZip,
+  getRawAniZipData,
+  withDeadline,
   cacheFranchiseNodes,
   isLikelyJapaneseScript,
   pickValidEnglishTitle,
   type AnimeItem,
   type EpisodeDetail,
   type SeasonInfo,
-  type FranchiseNode
+  type FranchiseNode,
+  type AnimeDetailsResult,
 } from "./anime-fetch";
+import { parseSeasonNumberFromTitle, sortFranchiseEntries } from "./anime-season-classifier";
+import { getCuratedAnimeFranchiseNodes } from "./franchises";
 import { tmdbFetch, searchTmdbShow, searchTmdbMovie } from "./tmdb";
 
 export const KITSU_BASE = "https://kitsu.io/api/edge";
@@ -31,14 +35,14 @@ export function pickKitsuEnglishTitle(attr: any, fallback = "Anime"): { title: s
   return { title: attr?.canonicalTitle || attr?.titles?.ja_jp || fallback, isEnglish: false };
 }
 
-export async function kitsuFetchJson<T = any>(url: string): Promise<T | null> {
+export async function kitsuFetchJson<T = any>(url: string, timeoutMs = 4500): Promise<T | null> {
   try {
     const res = await fetch(url, {
       headers: {
         "User-Agent": DEFAULT_FETCH_USER_AGENT,
         "Accept": "application/vnd.api+json",
       },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
       next: { revalidate: 3600 } as any,
     });
     if (!res.ok) return null;
@@ -313,9 +317,11 @@ export async function getUpcomingAnimeViaKitsu(page = 1, genre?: string): Promis
 
 export async function fetchEpisodesFromKitsu(
   animeNameOrId: string,
-  seasonCap: number
+  seasonCap: number | null,
+  options?: { epStart?: number; epEnd?: number; deadlineMs?: number }
 ): Promise<EpisodeDetail[] | null> {
   try {
+    const deadlineAt = Date.now() + (options?.deadlineMs ?? 3500);
     let kitsuId: string | null = null;
     const cleanInput = String(animeNameOrId || "").trim();
 
@@ -323,85 +329,58 @@ export async function fetchEpisodesFromKitsu(
       kitsuId = cleanInput.replace("kitsu-", "");
     } else if (cleanInput.startsWith("mal-")) {
       const malNum = cleanInput.replace("mal-", "");
-      try {
-        const azRes = await fetch(`https://api.ani.zip/mappings?mal_id=${malNum}`, {
-          signal: AbortSignal.timeout(3000),
-          headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-          next: { revalidate: 86400 } as any,
-        });
-        if (azRes.ok) {
-          const az = await azRes.json();
-          if (az?.mappings?.kitsu_id) kitsuId = String(az.mappings.kitsu_id);
-        }
-      } catch {}
-      if (!kitsuId) {
-        try {
-          const kMap = await fetch(`${KITSU_BASE}/mappings?filter[external_site]=myanimelist/anime&filter[external_id]=${malNum}&include=item`, {
-            signal: AbortSignal.timeout(3000),
-            headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT, "Accept": "application/vnd.api+json" },
-            next: { revalidate: 86400 } as any,
-          });
-          if (kMap.ok) {
-            const kJson = await kMap.json();
-            const it = kJson.included?.[0] || kJson.data?.[0]?.relationships?.item?.data;
-            if (it?.id) kitsuId = String(it.id);
-          }
-        } catch {}
+      const az = await withDeadline(getRawAniZipData(`mal_id=${malNum}`), 1500, null);
+      if (az?.mappings?.kitsu_id) kitsuId = String(az.mappings.kitsu_id);
+      if (!kitsuId && Date.now() < deadlineAt) {
+        const kJson = await kitsuFetchJson<any>(
+          `${KITSU_BASE}/mappings?filter[external_site]=myanimelist/anime&filter[external_id]=${malNum}&include=item`,
+          1800
+        );
+        const it = kJson?.included?.[0] || kJson?.data?.[0]?.relationships?.item?.data;
+        if (it?.id) kitsuId = String(it.id);
       }
     } else if (!isNaN(Number(cleanInput))) {
-      // It is a numeric AniList ID - resolve it to Kitsu ID via AniZip or Kitsu mappings
-      try {
-        const azRes = await fetch(`https://api.ani.zip/mappings?anilist_id=${cleanInput}`, {
-          signal: AbortSignal.timeout(3000),
-          headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-          next: { revalidate: 86400 } as any,
-        });
-        if (azRes.ok) {
-          const az = await azRes.json();
-          if (az?.mappings?.kitsu_id) kitsuId = String(az.mappings.kitsu_id);
-        }
-      } catch {}
-      if (!kitsuId) {
-        try {
-          const kMap = await fetch(`${KITSU_BASE}/mappings?filter[external_site]=anilist/anime&filter[external_id]=${cleanInput}&include=item`, {
-            signal: AbortSignal.timeout(3000),
-            headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT, "Accept": "application/vnd.api+json" },
-            next: { revalidate: 86400 } as any,
-          });
-          if (kMap.ok) {
-            const kJson = await kMap.json();
-            const it = kJson.included?.[0] || kJson.data?.[0]?.relationships?.item?.data;
-            if (it?.id) kitsuId = String(it.id);
-          }
-        } catch {}
+      const az = await withDeadline(getRawAniZipData(`anilist_id=${cleanInput}`), 1500, null);
+      if (az?.mappings?.kitsu_id) kitsuId = String(az.mappings.kitsu_id);
+      if (!kitsuId && Date.now() < deadlineAt) {
+        const kJson = await kitsuFetchJson<any>(
+          `${KITSU_BASE}/mappings?filter[external_site]=anilist/anime&filter[external_id]=${cleanInput}&include=item`,
+          1800
+        );
+        const it = kJson?.included?.[0] || kJson?.data?.[0]?.relationships?.item?.data;
+        if (it?.id) kitsuId = String(it.id);
       }
     } else {
-      const searchRes = await fetch(
-        `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(cleanInput)}&page[limit]=1`,
-        { signal: AbortSignal.timeout(8000), headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT }, next: { revalidate: 86400 } as any }
+      const searchJson = await kitsuFetchJson<any>(
+        `${KITSU_BASE}/anime?filter[text]=${encodeURIComponent(cleanInput)}&page[limit]=1`,
+        2200
       );
-      if (searchRes.ok) {
-        const searchJson = await searchRes.json();
-        kitsuId = searchJson.data?.[0]?.id || null;
-      }
+      kitsuId = searchJson?.data?.[0]?.id || null;
     }
 
-    if (!kitsuId) return null;
+    if (!kitsuId || Date.now() >= deadlineAt) return null;
 
     const eps: EpisodeDetail[] = [];
     const isSingleEpCap = seasonCap === 1;
-    const maxFetch = isSingleEpCap ? 1 : Math.min(seasonCap && seasonCap > 0 ? seasonCap : 50, 100);
+    const startEp = Math.max(1, options?.epStart ?? 1);
+    const windowTarget =
+      options?.epEnd && options.epEnd >= startEp
+        ? Math.min(options.epEnd - startEp + 1, 60)
+        : isSingleEpCap
+        ? 1
+        : Math.min(seasonCap && seasonCap > 0 ? seasonCap : 50, 60);
     const pageSize = isSingleEpCap ? 1 : 20;
-    let offset = 0;
+    const maxPages = 3;
+    let offset = startEp - 1;
 
-    while (eps.length < maxFetch && offset < maxFetch) {
-      const epRes = await fetch(
-        `https://kitsu.io/api/edge/anime/${kitsuId}/episodes?page[limit]=${Math.min(pageSize, maxFetch - eps.length)}&page[offset]=${offset}`,
-        { signal: AbortSignal.timeout(8000), headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT }, next: { revalidate: 86400 } as any }
+    for (let pageIdx = 0; pageIdx < maxPages && eps.length < windowTarget && Date.now() < deadlineAt; pageIdx++) {
+      const remainingMs = Math.max(800, deadlineAt - Date.now());
+      const limit = Math.min(pageSize, windowTarget - eps.length);
+      const epJson = await kitsuFetchJson<any>(
+        `${KITSU_BASE}/anime/${kitsuId}/episodes?page[limit]=${limit}&page[offset]=${offset}`,
+        Math.min(remainingMs, 2500)
       );
-      if (!epRes.ok) break;
-      const epJson = await epRes.json();
-      const epsData = epJson.data || [];
+      const epsData = epJson?.data || [];
       if (epsData.length === 0) break;
 
       for (const ep of epsData) {
@@ -409,10 +388,16 @@ export async function fetchEpisodesFromKitsu(
         if (!epNum) continue;
         if (isSingleEpCap && epNum > 1) continue;
 
-        const title = ep.attributes?.canonicalTitle || ep.attributes?.titles?.en_us || ep.attributes?.titles?.en_jp || ep.attributes?.title || `Episode ${epNum}`;
+        const title =
+          ep.attributes?.canonicalTitle ||
+          ep.attributes?.titles?.en_us ||
+          ep.attributes?.titles?.en_jp ||
+          ep.attributes?.title ||
+          `Episode ${epNum}`;
         const description = cleanAnimeDescription(ep.attributes?.synopsis || ep.attributes?.description);
         const thumbObj = ep.attributes?.thumbnail;
-        const thumbnail = thumbObj?.original || thumbObj?.large || thumbObj?.medium || thumbObj?.small || null;
+        const thumbnail =
+          thumbObj?.original || thumbObj?.large || thumbObj?.medium || thumbObj?.small || null;
 
         eps.push({
           episodeId: `kitsu-${kitsuId}-${epNum}`,
@@ -430,7 +415,7 @@ export async function fetchEpisodesFromKitsu(
       }
 
       offset += pageSize;
-      if (epsData.length < pageSize || isSingleEpCap) break;
+      if (epsData.length < limit || isSingleEpCap) break;
     }
 
     return eps.sort((a, b) => a.episodeNum - b.episodeNum);
@@ -444,16 +429,7 @@ export async function getAnimeDetailsViaKitsu(
   id: string,
   epLimit = 100,
   skipEpisodes = false
-): Promise<{
-  anime: AnimeItem;
-  episodes: EpisodeDetail[];
-  totalEpisodes: number;
-  seasons: SeasonInfo[];
-  openedSeasonId: string;
-  franchiseNodes: FranchiseNode[];
-  tmdbId?: number | null;
-  tmdbSeasonMap?: Record<string, number>;
-} | null> {
+): Promise<AnimeDetailsResult | null> {
   const isKitsuInput = id.startsWith("kitsu-");
   const isMalInput = id.startsWith("mal-");
   const isTmdbInput = id.startsWith("tmdb-");
@@ -463,10 +439,10 @@ export async function getAnimeDetailsViaKitsu(
   let kitsuId: string | null = isKitsuInput ? rawCleanId : null;
   let aniZipMapping: any = null;
   let malId: string | null = isMalInput ? rawCleanId : null;
-  let anilistId: string | null = (!isKitsuInput && !isMalInput && !isTmdbInput && !isNaN(numId)) ? String(numId) : null;
+  let anilistId: string | null = !isKitsuInput && !isMalInput && !isTmdbInput && !isNaN(numId) ? String(numId) : null;
   let tmdbId: number | null = isTmdbInput && !isNaN(numId) ? numId : null;
 
-  // Step 1: Query AniZip mappings to resolve cross-platform IDs (AniList, MAL, TMDB)
+  // Step 1: Reuse cached AniZip mappings to resolve cross-platform IDs
   const queryParam = kitsuId
     ? `kitsu_id=${kitsuId}`
     : isMalInput
@@ -477,50 +453,34 @@ export async function getAnimeDetailsViaKitsu(
     ? `anilist_id=${numId}`
     : null;
   if (queryParam) {
-    try {
-      const azRes = await fetch(`https://api.ani.zip/mappings?${queryParam}`, {
-        signal: AbortSignal.timeout(6000),
-        headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-        next: { revalidate: 86400 } as any,
-      });
-      if (azRes.ok) {
-        aniZipMapping = await azRes.json();
-        if (aniZipMapping?.mappings?.kitsu_id && !kitsuId) kitsuId = String(aniZipMapping.mappings.kitsu_id);
-        if (aniZipMapping?.mappings?.mal_id && !malId) malId = String(aniZipMapping.mappings.mal_id);
-        if (aniZipMapping?.mappings?.anilist_id && !anilistId) anilistId = String(aniZipMapping.mappings.anilist_id);
-        if (aniZipMapping?.mappings?.themoviedb_id && !tmdbId) {
-          const t = parseInt(aniZipMapping.mappings.themoviedb_id, 10);
-          if (!isNaN(t)) tmdbId = t;
-        }
+    aniZipMapping = await withDeadline(getRawAniZipData(queryParam), 2200, null);
+    if (aniZipMapping?.mappings) {
+      if (aniZipMapping.mappings.kitsu_id && !kitsuId) kitsuId = String(aniZipMapping.mappings.kitsu_id);
+      if (aniZipMapping.mappings.mal_id && !malId) malId = String(aniZipMapping.mappings.mal_id);
+      if (aniZipMapping.mappings.anilist_id && !anilistId) anilistId = String(aniZipMapping.mappings.anilist_id);
+      if (aniZipMapping.mappings.themoviedb_id && !tmdbId) {
+        const t = parseInt(aniZipMapping.mappings.themoviedb_id, 10);
+        if (!isNaN(t)) tmdbId = t;
       }
-    } catch {}
+    }
   }
 
   // Step 2: Query Kitsu mappings if AniZip did not provide a kitsu_id
   if (!kitsuId && !isNaN(numId)) {
     const site = isMalInput ? "myanimelist/anime" : "anilist/anime";
-    try {
-      const kMapRes = await fetch(`${KITSU_BASE}/mappings?filter[external_site]=${site}&filter[external_id]=${numId}&include=item`, {
-        signal: AbortSignal.timeout(8000),
-        headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT, "Accept": "application/vnd.api+json" },
-        next: { revalidate: 86400 } as any,
-      });
-      if (kMapRes.ok) {
-        const kMapData = await kMapRes.json();
-        const mappedItem = kMapData.included?.[0] || kMapData.data?.[0]?.relationships?.item?.data;
-        if (mappedItem?.id) kitsuId = String(mappedItem.id);
-      }
-    } catch {}
+    const kMapData = await kitsuFetchJson<any>(
+      `${KITSU_BASE}/mappings?filter[external_site]=${site}&filter[external_id]=${numId}&include=item`,
+      3000
+    );
+    const mappedItem = kMapData?.included?.[0] || kMapData?.data?.[0]?.relationships?.item?.data;
+    if (mappedItem?.id) kitsuId = String(mappedItem.id);
   }
-
-  // Step 2.5 removed: a plain numeric ID in this codebase means AniList, never
-  // Kitsu. Probing it as a Kitsu ID could silently return an unrelated anime.
 
   // Step 3: If still no kitsuId and id is a title string (NOT a numeric ID), search Kitsu by title
   if (!kitsuId && isNaN(numId) && !isKitsuInput && !isMalInput) {
     try {
       const cleanTitle = id.replace(/[-_]/g, " ").trim();
-      const sResults = await searchViaKitsu(cleanTitle, 1);
+      const sResults = await withDeadline(searchViaKitsu(cleanTitle, 1), 3000, []);
       if (sResults.length > 0 && sResults[0].id) {
         kitsuId = sResults[0].id.replace("kitsu-", "");
       }
@@ -529,31 +489,23 @@ export async function getAnimeDetailsViaKitsu(
 
   if (!kitsuId) return null;
 
-  // Step 4: Fetch Kitsu anime data with categories and relationships
-  let kitsuData = await kitsuFetchJson<any>(
-    `${KITSU_BASE}/anime/${kitsuId}?include=categories,mediaRelationships.destination`
-  );
+  // Step 4: Fetch Kitsu anime data (+ cached AniZip by kitsu_id in parallel if we didn't have it)
+  const [kitsuData, extraAniZip] = await Promise.all([
+    kitsuFetchJson<any>(
+      `${KITSU_BASE}/anime/${kitsuId}?include=categories,mediaRelationships.destination`,
+      3500
+    ),
+    !aniZipMapping ? withDeadline(getRawAniZipData(`kitsu_id=${kitsuId}`), 1800, null) : Promise.resolve(null),
+  ]);
 
-  // If direct lookup by kitsuId failed, retry the TMDB mapping only when the
-  // caller explicitly supplied a TMDB ID. Reinterpreting an AniList/MAL ID as a
-  // TMDB ID would resolve a different title (ID namespaces overlap).
-  if ((!kitsuData || !kitsuData.data) && isTmdbInput && !isNaN(numId) && numId > 0) {
-    try {
-      const azParam = `themoviedb_id=${numId}`;
-      const azRes = await fetch(`https://api.ani.zip/mappings?${azParam}`, {
-        signal: AbortSignal.timeout(3000),
-        headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-      });
-      if (azRes.ok) {
-        aniZipMapping = await azRes.json();
-        if (aniZipMapping?.mappings?.kitsu_id) {
-          kitsuId = String(aniZipMapping.mappings.kitsu_id);
-          kitsuData = await kitsuFetchJson<any>(
-            `${KITSU_BASE}/anime/${kitsuId}?include=categories,mediaRelationships.destination`
-          );
-        }
-      }
-    } catch {}
+  if (!aniZipMapping && extraAniZip) {
+    aniZipMapping = extraAniZip;
+    if (!anilistId && aniZipMapping?.mappings?.anilist_id) anilistId = String(aniZipMapping.mappings.anilist_id);
+    if (!malId && aniZipMapping?.mappings?.mal_id) malId = String(aniZipMapping.mappings.mal_id);
+    if (!tmdbId && aniZipMapping?.mappings?.themoviedb_id) {
+      const t = parseInt(aniZipMapping.mappings.themoviedb_id, 10);
+      if (!isNaN(t)) tmdbId = t;
+    }
   }
 
   if (!kitsuData || !kitsuData.data) return null;
@@ -571,27 +523,7 @@ export async function getAnimeDetailsViaKitsu(
     }
   }
 
-  // Also query AniZip by kitsu_id if we didn't get it before
-  if (!aniZipMapping) {
-    try {
-      const azRes = await fetch(`https://api.ani.zip/mappings?kitsu_id=${kitsuId}`, {
-        signal: AbortSignal.timeout(8000),
-        headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-        next: { revalidate: 86400 } as any,
-      });
-      if (azRes.ok) {
-        aniZipMapping = await azRes.json();
-        if (!anilistId && aniZipMapping?.mappings?.anilist_id) anilistId = String(aniZipMapping.mappings.anilist_id);
-        if (!malId && aniZipMapping?.mappings?.mal_id) malId = String(aniZipMapping.mappings.mal_id);
-        if (!tmdbId && aniZipMapping?.mappings?.themoviedb_id) {
-          const t = parseInt(aniZipMapping.mappings.themoviedb_id, 10);
-          if (!isNaN(t)) tmdbId = t;
-        }
-      }
-    } catch {}
-  }
-
-  const effectiveId = anilistId || (malId ? `mal-${malId}` : (isKitsuInput ? id : `kitsu-${kitsuId}`));
+  const effectiveId = anilistId || (malId ? `mal-${malId}` : isKitsuInput ? id : `kitsu-${kitsuId}`);
 
   let status: string | null = null;
   if (attr.status === "current") {
@@ -601,18 +533,20 @@ export async function getAnimeDetailsViaKitsu(
   } else if (attr.status === "finished") {
     status = "FINISHED";
   }
-
+  const isOngoing = status === "RELEASING";
   const isUnreleased = status === "NOT_YET_RELEASED";
 
   let season: string | null = null;
   let seasonYear: number | null = null;
+  let startDate: { year: number; month: number; day: number } | null = null;
   if (attr.startDate) {
     try {
       const d = new Date(attr.startDate);
       if (!isNaN(d.getTime())) {
-        seasonYear = d.getFullYear();
+        seasonYear = d.getUTCFullYear();
         const seasons = ["WINTER", "SPRING", "SUMMER", "FALL"];
-        season = seasons[Math.floor(d.getMonth() / 3)] || null;
+        season = seasons[Math.floor(d.getUTCMonth() / 3)] || null;
+        startDate = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
       }
     } catch {}
   }
@@ -637,14 +571,23 @@ export async function getAnimeDetailsViaKitsu(
   }
   const jname = attr.titles?.ja_jp || null;
 
-  const poster = attr.posterImage?.large || attr.posterImage?.original || attr.posterImage?.medium || attr.posterImage?.small || "";
-  const bannerImage = attr.coverImage?.large || attr.coverImage?.original || attr.coverImage?.small || null;
+  const poster =
+    attr.posterImage?.large ||
+    attr.posterImage?.original ||
+    attr.posterImage?.medium ||
+    attr.posterImage?.small ||
+    "";
+  const bannerImage =
+    attr.coverImage?.large || attr.coverImage?.original || attr.coverImage?.small || null;
 
   let rating: string | null = null;
   if (attr.averageRating) {
     const r = parseFloat(attr.averageRating);
     if (!isNaN(r)) rating = (r / 10).toFixed(1);
   }
+
+  const knownKitsuCount =
+    typeof attr.episodeCount === "number" && attr.episodeCount > 0 ? attr.episodeCount : null;
 
   const animeItem: AnimeItem = {
     id: effectiveId,
@@ -654,54 +597,88 @@ export async function getAnimeDetailsViaKitsu(
     jname,
     poster,
     bannerImage,
+    backdrop: bannerImage,
     type: subtype,
-    episodes: { sub: attr.episodeCount || null, dub: null },
+    episodes: { sub: knownKitsuCount, dub: null },
     rating,
     description: cleanAnimeDescription(attr.synopsis || attr.description),
     genres: genres.slice(0, 8),
     status,
+    isOngoing,
     season,
     seasonYear,
+    startDate,
     format: subtype,
     duration: attr.episodeLength || null,
     trailerId: attr.youtubeVideoId || null,
   };
 
-  // Step 5: Derive TMDB show/movie ID, English title fallback, logo & season mapping
+  // Step 5: Bounded TMDB lookup (strict 1200ms deadline — never stalls /meta)
   const isMovieFormat = subtype === "MOVIE";
-  if (!tmdbId) {
-    try {
-      if (isMovieFormat) {
-        tmdbId = await searchTmdbMovie(animeItem.name, animeItem.seasonYear || undefined);
-        if (!tmdbId && animeItem.jname) {
-          tmdbId = await searchTmdbMovie(animeItem.jname, animeItem.seasonYear || undefined);
-        }
-      } else {
-        tmdbId = await searchTmdbShow(animeItem.name, animeItem.seasonYear || undefined);
-        if (!tmdbId && animeItem.jname) {
-          tmdbId = await searchTmdbShow(animeItem.jname, animeItem.seasonYear || undefined);
-        }
-      }
-    } catch {}
+  const malMap = new Map<number, number>();
+  if (anilistId && malId) {
+    const alN = parseInt(anilistId, 10);
+    const malN = parseInt(malId, 10);
+    if (!isNaN(alN) && !isNaN(malN)) malMap.set(alN, malN);
+  }
+  const curatedNodes = getCuratedAnimeFranchiseNodes(
+    anilistId ? parseInt(anilistId, 10) : 0,
+    animeItem.name,
+    malMap
+  );
+  const curatedSelf = curatedNodes?.find(
+    (n: any) =>
+      (anilistId && (String(n.id) === anilistId || String(n.anilistId) === anilistId))
+  );
+  if (curatedSelf?.tmdbId && !tmdbId) {
+    tmdbId = curatedSelf.tmdbId;
   }
 
-  // Enrich with TMDB English title & logo when TMDB ID is available (especially when Kitsu only had Romaji)
+  if (!tmdbId) {
+    const searchFn = async (): Promise<number | null> => {
+      if (isMovieFormat) {
+        return (
+          (await searchTmdbMovie(animeItem.name, animeItem.seasonYear || undefined)) ||
+          (animeItem.jname ? await searchTmdbMovie(animeItem.jname, animeItem.seasonYear || undefined) : null)
+        );
+      }
+      return (
+        (await searchTmdbShow(animeItem.name, animeItem.seasonYear || undefined)) ||
+        (animeItem.jname ? await searchTmdbShow(animeItem.jname, animeItem.seasonYear || undefined) : null)
+      );
+    };
+    tmdbId = await withDeadline(searchFn(), 1200, null);
+  }
+
+  // Enrich with TMDB English title & logo within tight 750ms budget
   if (tmdbId) {
     try {
-      const needShowData = !animeItem.hasEnglishTitle || isLikelyJapaneseScript(animeItem.name) || !animeItem.bannerImage;
-      const [imgRes, showData] = await Promise.race([
+      const needShowData =
+        !animeItem.hasEnglishTitle || isLikelyJapaneseScript(animeItem.name) || !animeItem.bannerImage;
+      const [imgRes, showData] = await withDeadline<[any, any]>(
         Promise.all([
-          tmdbFetch(`/${isMovieFormat ? "movie" : "tv"}/${tmdbId}/images`, { include_image_language: "en,null,ja" }).catch(() => null),
+          tmdbFetch(`/${isMovieFormat ? "movie" : "tv"}/${tmdbId}/images`, {
+            include_image_language: "en,null,ja",
+          }).catch(() => null),
           needShowData ? tmdbFetch(`/${isMovieFormat ? "movie" : "tv"}/${tmdbId}`).catch(() => null) : Promise.resolve(null),
         ]),
-        new Promise<[any, any]>((resolve) => setTimeout(() => resolve([null, null]), 900)),
-      ]);
+        750,
+        [null, null]
+      );
       const logos = (imgRes as any)?.logos || [];
       if (logos.length) {
-        const logo = logos.find((l: any) => l.iso_639_1 === "en" && l.file_path)
-          || logos.find((l: any) => !l.iso_639_1 && l.file_path)
-          || logos[0];
-        if (logo?.file_path) animeItem.logoUrl = `https://image.tmdb.org/t/p/w500${logo.file_path}`;
+        const pickTier = (pred: (l: any) => boolean) =>
+          logos.find((l: any) => pred(l) && l.file_path && !String(l.file_path).toLowerCase().endsWith(".svg")) ||
+          logos.find((l: any) => pred(l) && l.file_path);
+        const logo =
+          pickTier((l) => l.iso_639_1 === "en") ||
+          pickTier((l) => !l.iso_639_1) ||
+          pickTier((l) => l.iso_639_1 === "ja") ||
+          pickTier(() => true);
+        if (logo?.file_path) {
+          const safePath = String(logo.file_path).replace(/\.svg$/i, ".png");
+          animeItem.logoUrl = `https://image.tmdb.org/t/p/w500${safePath}`;
+        }
       }
       if ((showData as any)?.backdrop_path && !animeItem.bannerImage) {
         animeItem.backdrop = `https://image.tmdb.org/t/p/original${(showData as any).backdrop_path}`;
@@ -717,29 +694,25 @@ export async function getAnimeDetailsViaKitsu(
     } catch {}
   }
 
-  let tmdbSeasonNumber: number | null = null;
-  let episodeOffset = 0;
-  if (tmdbId && !isMovieFormat) {
-    const azEp1 = aniZipMapping?.episodes?.["1"];
-    if (azEp1 && azEp1.seasonNumber !== undefined && azEp1.episodeNumber !== undefined) {
-      tmdbSeasonNumber = azEp1.seasonNumber;
-      episodeOffset = Math.max(azEp1.episodeNumber - 1, 0);
-    } else {
-      tmdbSeasonNumber = parseSeasonNumberFromTitle(animeItem.name);
-      episodeOffset = 0;
-    }
+  let tmdbSeasonNumber: number | null = curatedSelf?.tmdbSeasonNumber ?? null;
+  const episodeOffset: number = curatedSelf?.episodeOffset ?? 0;
+  if (tmdbId && !isMovieFormat && tmdbSeasonNumber === null) {
+    tmdbSeasonNumber = parseSeasonNumberFromTitle(animeItem.name);
   }
 
+  // Build franchise nodes WITHOUT synchronous Kitsu text search or 20-request relAnimeList AniZip fan-out!
+  // Deep franchise discovery runs asynchronously in /api/anime/[id]/watch-order.
   let franchiseNodes: FranchiseNode[] = [];
-  let seasonsList: SeasonInfo[] = [];
-
-  // Build franchise nodes from Kitsu relations and dynamic franchise discovery
-  const rawNodes: FranchiseNode[] = [
+  if (curatedNodes && curatedNodes.length > 1) {
+    franchiseNodes = curatedNodes as FranchiseNode[];
+  } else {
+    const rawNodes: FranchiseNode[] = [
       {
-        id: anilistId ? parseInt(anilistId, 10) : parseInt(kitsuId, 10),
+        id: anilistId ? parseInt(anilistId, 10) : `kitsu-${kitsuId}`,
         idMal: malId ? parseInt(malId, 10) : null,
         title: animeItem.name,
-        episodes: isMovieFormat ? 1 : (attr.episodeCount || null),
+        episodes: isMovieFormat ? 1 : knownKitsuCount,
+        totalEpisodes: isMovieFormat ? 1 : knownKitsuCount,
         season,
         seasonYear,
         status,
@@ -747,293 +720,225 @@ export async function getAnimeDetailsViaKitsu(
         duration: attr.episodeLength || null,
         coverImage: poster || null,
         bannerImage: bannerImage || null,
+        startDate,
       },
     ];
 
-    const mappedRelNodes = await Promise.all(
-      relAnimeList.map(async (rel) => {
-        const rAttr = rel.attributes || {};
-        const rSubtype = (rAttr.subtype || "TV").toUpperCase();
-        let rYear: number | null = null;
-        let rSeason: string | null = null;
-        if (rAttr.startDate) {
-          try {
-            const d = new Date(rAttr.startDate);
-            if (!isNaN(d.getTime())) {
-              rYear = d.getFullYear();
-              const seasons = ["WINTER", "SPRING", "SUMMER", "FALL"];
-              rSeason = seasons[Math.floor(d.getMonth() / 3)] || null;
-            }
-          } catch {}
-        }
-
-        let relAnilistId: number | null = null;
-        let relMalId: number | null = null;
+    for (const rel of relAnimeList) {
+      const rAttr = rel.attributes || {};
+      const rSubtype = (rAttr.subtype || "TV").toUpperCase();
+      if (rSubtype === "MUSIC") continue;
+      let rYear: number | null = null;
+      let rSeason: string | null = null;
+      if (rAttr.startDate) {
         try {
-          const az = await fetch(`https://api.ani.zip/mappings?kitsu_id=${rel.id}`, {
-            signal: AbortSignal.timeout(2500),
-            headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-            next: { revalidate: 86400 } as any,
-          });
-          if (az.ok) {
-            const azData = await az.json();
-            if (azData?.mappings?.anilist_id) {
-              const parsed = parseInt(String(azData.mappings.anilist_id), 10);
-              if (!isNaN(parsed)) relAnilistId = parsed;
-            }
-            if (azData?.mappings?.mal_id) {
-              const parsed = parseInt(String(azData.mappings.mal_id), 10);
-              if (!isNaN(parsed)) relMalId = parsed;
-            }
+          const d = new Date(rAttr.startDate);
+          if (!isNaN(d.getTime())) {
+            rYear = d.getUTCFullYear();
+            const seasons = ["WINTER", "SPRING", "SUMMER", "FALL"];
+            rSeason = seasons[Math.floor(d.getUTCMonth() / 3)] || null;
           }
         } catch {}
-
-        // Never assign a raw Kitsu numeric ID as an AniList ID! If no AniList mapping, prefix with "kitsu-"
-        const finalId = relAnilistId || `kitsu-${rel.id}`;
-
-        return {
-          id: finalId as any,
-          idMal: relMalId,
-          title: pickKitsuEnglishTitle(rAttr, "Related").title,
-          episodes: rSubtype === "MOVIE" ? 1 : (rAttr.episodeCount || null),
-          season: rSeason,
-          seasonYear: rYear,
-          status: rAttr.status === "current" ? "RELEASING" : (rAttr.status === "upcoming" ? "NOT_YET_RELEASED" : "FINISHED"),
-          format: rSubtype,
-          duration: rAttr.episodeLength || null,
-          coverImage: rAttr.posterImage?.large || rAttr.posterImage?.original || null,
-          bannerImage: rAttr.coverImage?.large || rAttr.coverImage?.original || null,
-        } as FranchiseNode;
-      })
-    );
-
-    for (const n of mappedRelNodes) {
-      rawNodes.push(n);
+      }
+      const rEps =
+        rSubtype === "MOVIE"
+          ? 1
+          : typeof rAttr.episodeCount === "number" && rAttr.episodeCount > 0
+          ? rAttr.episodeCount
+          : null;
+      rawNodes.push({
+        id: `kitsu-${rel.id}`,
+        idMal: null,
+        title: pickKitsuEnglishTitle(rAttr, "Related").title,
+        episodes: rEps,
+        totalEpisodes: rEps,
+        season: rSeason,
+        seasonYear: rYear,
+        status:
+          rAttr.status === "current"
+            ? "RELEASING"
+            : rAttr.status === "upcoming" || rAttr.status === "unreleased"
+            ? "NOT_YET_RELEASED"
+            : "FINISHED",
+        format: rSubtype,
+        duration: rAttr.episodeLength || null,
+        coverImage: rAttr.posterImage?.large || rAttr.posterImage?.original || null,
+        bannerImage: rAttr.coverImage?.large || rAttr.coverImage?.original || null,
+      });
     }
 
-    // Discover the complete franchise chain via base title search (all seasons, movies, OVAs)
-    try {
-      const discovered = await discoverFranchiseNodesViaKitsu(animeItem.name, kitsuId);
-      for (const d of discovered) {
-        const already = rawNodes.some(r =>
-          String(r.id) === String(d.id) ||
-          (r.idMal && d.idMal && r.idMal === d.idMal) ||
-          (r.title && d.title && r.title.toLowerCase() === d.title.toLowerCase())
-        );
-        if (!already) {
-          rawNodes.push(d);
+    franchiseNodes = sortFranchiseEntries(rawNodes);
+  }
+
+  let seasonsList: SeasonInfo[] = [];
+  if (franchiseNodes.length > 1) {
+    cacheFranchiseNodes(franchiseNodes);
+    seasonsList = buildSeasonList(franchiseNodes, anilistId || `kitsu-${kitsuId}`);
+    seasonsList = seasonsList.map((s) => {
+      const sIsMovie = (s.seasonLabel || "").startsWith("Movie") || isMovieFormat;
+      const sIsSpecial =
+        (s.seasonLabel || "").toLowerCase().startsWith("special") ||
+        (s.seasonLabel || "").toLowerCase().startsWith("ova") ||
+        s.format === "SPECIAL" ||
+        s.format === "OVA";
+      const isCur =
+        s.isCurrent ||
+        String(s.id) === String(effectiveId) ||
+        Boolean(anilistId && String(s.id) === String(anilistId));
+      const tid = sIsMovie || sIsSpecial ? null : s.tmdbId || tmdbId || null;
+      let sNum = sIsMovie || sIsSpecial ? null : s.tmdbSeasonNumber ?? (isCur ? tmdbSeasonNumber : null);
+      const off = sIsMovie || sIsSpecial ? 0 : s.episodeOffset || (isCur ? episodeOffset : 0);
+      if (!sIsMovie && !sIsSpecial && sNum === null) {
+        const parsed = parseSeasonNumberFromTitle(s.name);
+        if (parsed) {
+          sNum = parsed;
+        } else if (
+          s.seasonLabel &&
+          !s.seasonLabel.toLowerCase().includes("special") &&
+          !s.seasonLabel.toLowerCase().includes("movie")
+        ) {
+          const parsedLabel = parseSeasonNumberFromTitle(s.seasonLabel);
+          if (parsedLabel) sNum = parsedLabel;
+        } else if (isCur) {
+          sNum = 1;
         }
       }
-    } catch {}
-
-    rawNodes.sort((a, b) => {
-      const yearA = a.seasonYear || 9999;
-      const yearB = b.seasonYear || 9999;
-      if (yearA !== yearB) return yearA - yearB;
-      const formatOrder = { TV: 0, TV_SHORT: 1, ONA: 2, OVA: 3, SPECIAL: 4, MOVIE: 5 };
-      const fA = (formatOrder as any)[a.format || "TV"] ?? 6;
-      const fB = (formatOrder as any)[b.format || "TV"] ?? 6;
-      if (fA !== fB) return fA - fB;
-      return 0;
-    });
-
-    franchiseNodes = rawNodes;
-    if (franchiseNodes.length > 1) {
-      cacheFranchiseNodes(franchiseNodes);
-      seasonsList = buildSeasonList(franchiseNodes, anilistId ? parseInt(anilistId, 10) : parseInt(kitsuId, 10));
-      seasonsList = seasonsList.map(s => {
-        const sIsMovie = (s.seasonLabel || "").startsWith("Movie") || isMovieFormat;
-        const sIsSpecial =
-          (s.seasonLabel || "").toLowerCase().startsWith("special") ||
-          (s.seasonLabel || "").toLowerCase().startsWith("ova") ||
-          (s as any).format === "SPECIAL" ||
-          (s as any).format === "OVA";
-        const isCur = s.isCurrent || String(s.id) === String(effectiveId) || (anilistId && String(s.id) === String(anilistId));
-        const tid = (sIsMovie || sIsSpecial) ? null : (s.tmdbId || tmdbId || null);
-        let sNum = (sIsMovie || sIsSpecial) ? null : (s.tmdbSeasonNumber ?? (isCur ? tmdbSeasonNumber : null));
-        const off = (sIsMovie || sIsSpecial) ? 0 : (s.episodeOffset || (isCur ? episodeOffset : 0));
-        if (!sIsMovie && !sIsSpecial && sNum === null) {
-          const parsed = parseSeasonNumberFromTitle(s.name);
-          if (parsed) {
-            sNum = parsed;
-          } else if (s.seasonLabel && !s.seasonLabel.toLowerCase().includes("special") && !s.seasonLabel.toLowerCase().includes("movie")) {
-            const parsedLabel = parseSeasonNumberFromTitle(s.seasonLabel);
-            if (parsedLabel) sNum = parsedLabel;
-          } else if (isCur) {
-            sNum = 1;
-          }
-        }
-        return {
-          ...s,
-          tmdbId: tid,
-          tmdbSeasonNumber: sNum,
-          episodeOffset: off,
-        };
-      });
-    } else {
-      const isMovie = subtype === "MOVIE";
-      const isSpecialFormat = ["MOVIE", "OVA", "SPECIAL"].includes(subtype);
-      const singleSeason: SeasonInfo = {
-        id: effectiveId,
-        name: animeItem.name,
-        seasonLabel: isMovie ? "Movie 1" : (isSpecialFormat ? `${subtype} 1` : "Season 1"),
-        totalEpisodes: isMovie ? 1 : (isSpecialFormat ? Math.max(attr.episodeCount || 1, 1) : Math.max(attr.episodeCount || 12, 1)),
-        isCurrent: true,
-        idMal: malId ? parseInt(malId, 10) : null,
-        seasonYear,
-        status,
-        tmdbId: isMovie ? null : tmdbId,
-        tmdbSeasonNumber: isMovie ? null : tmdbSeasonNumber,
-        episodeOffset: isMovie ? 0 : episodeOffset,
-        coverImage: poster || null,
-        bannerImage: bannerImage || null,
+      return {
+        ...s,
+        tmdbId: tid,
+        tmdbSeasonNumber: sNum,
+        episodeOffset: off,
       };
-      seasonsList = [singleSeason];
-    }
+    });
+  } else {
+    const isSpecialFormat = ["MOVIE", "OVA", "SPECIAL"].includes(subtype);
+    const singleSeason: SeasonInfo = {
+      id: effectiveId,
+      name: animeItem.name,
+      seasonLabel: isMovieFormat ? "Movie 1" : isSpecialFormat ? `${subtype} 1` : "Season 1",
+      totalEpisodes: isMovieFormat ? 1 : knownKitsuCount,
+      isCurrent: true,
+      isOngoing,
+      idMal: malId ? parseInt(malId, 10) : null,
+      seasonYear,
+      status,
+      format: subtype,
+      tmdbId: isMovieFormat ? null : tmdbId,
+      tmdbSeasonNumber: isMovieFormat ? null : tmdbSeasonNumber,
+      episodeOffset: isMovieFormat ? 0 : episodeOffset,
+      coverImage: poster || null,
+      bannerImage: bannerImage || null,
+      startDate,
+    };
+    seasonsList = [singleSeason];
+  }
 
   let knownAniZipTotal: number | null = null;
   if (aniZipMapping?.episodes) {
-    const keys = Object.keys(aniZipMapping.episodes).map(Number).filter(n => !isNaN(n));
+    const keys = Object.keys(aniZipMapping.episodes).map(Number).filter((n) => !isNaN(n));
     if (keys.length > 0) knownAniZipTotal = Math.max(...keys);
   }
 
-  // Find active season
-  const activeSeason = seasonsList.find(s => s.isCurrent) || seasonsList[0];
+  const activeSeason = seasonsList.find((s) => s.isCurrent) || seasonsList[0];
   const isMovieActive = subtype === "MOVIE" || activeSeason?.seasonLabel?.startsWith("Movie");
-  const isSpecialFormat = ["Movie", "OVA", "Special"].some(t => activeSeason?.seasonLabel?.startsWith(t)) || isMovieActive;
-  const rawTotal = (activeSeason?.totalEpisodes && activeSeason.totalEpisodes > 1)
-    ? activeSeason.totalEpisodes
-    : (knownAniZipTotal || attr.episodeCount || (status === "RELEASING" ? 1500 : 12));
-  const totalEps = isMovieActive ? 1 : (isSpecialFormat ? Math.max(rawTotal, 1) : Math.max(rawTotal, 1));
+  const isSpecialFormat =
+    ["Movie", "OVA", "Special"].some((t) => activeSeason?.seasonLabel?.startsWith(t)) || isMovieActive;
+  const totalEps: number | null = isMovieActive
+    ? 1
+    : (activeSeason?.totalEpisodes && activeSeason.totalEpisodes > 0 ? activeSeason.totalEpisodes : null) ||
+      knownAniZipTotal ||
+      knownKitsuCount ||
+      null;
 
-  if (activeSeason) {
+  if (activeSeason && totalEps !== null) {
     activeSeason.totalEpisodes = totalEps;
   }
 
-  const activeNode = franchiseNodes.find(n => String(n.id) === String(effectiveId) || (anilistId && String(n.id) === String(anilistId)));
-  if (activeNode && (!activeNode.episodes || activeNode.episodes <= 1) && !isMovieActive) {
+  const activeNode = franchiseNodes.find(
+    (n) => String(n.id) === String(effectiveId) || Boolean(anilistId && String(n.id) === String(anilistId))
+  );
+  if (activeNode && totalEps && (!activeNode.episodes || activeNode.episodes <= 1) && !isMovieActive) {
     activeNode.episodes = totalEps;
     activeNode.totalEpisodes = totalEps;
   }
 
-  // Step 6: Generate or fetch episodes
+  // Step 6: Generate or fetch episodes only when requested
   const episodes: EpisodeDetail[] = [];
 
-  if (skipEpisodes) {
-    for (let i = 1; i <= (isMovieActive ? 1 : Math.min(totalEps, epLimit)); i++) {
-      episodes.push({
-        episodeId: `${effectiveId}-${i}`,
-        episodeNum: i,
-        title: (isMovieActive || isSpecialFormat) && i === 1 ? animeItem.name : `Episode ${i}`,
-        description: isMovieActive ? animeItem.description || null : null,
-        thumbnail: isMovieActive ? animeItem.poster || null : null,
-        malUrl: null,
-        releasedDate: null,
-        isFiller: false,
-        isRecap: false,
-        seasonNum: 1,
-        seasonId: effectiveId,
-        seasonName: animeItem.name,
-        seasonMalId: malId ? parseInt(malId, 10) : null,
-      });
-    }
-  } else if (isUnreleased) {
-    const targetCount = isMovieActive ? 1 : (isSpecialFormat ? 1 : Math.min(totalEps, epLimit));
-    for (let i = 1; i <= targetCount; i++) {
-      episodes.push({
-        episodeId: `${effectiveId}-${i}`,
-        episodeNum: i,
-        title: (isMovieActive || isSpecialFormat) && i === 1 ? animeItem.name : `Episode ${i}`,
-        description: isMovieActive ? animeItem.description || null : null,
-        thumbnail: isMovieActive ? animeItem.poster || null : null,
-        malUrl: null,
-        releasedDate: null,
-        isFiller: false,
-        isRecap: false,
-        isReleased: false,
-        seasonNum: 1,
-        seasonId: effectiveId,
-        seasonName: animeItem.name,
-        seasonMalId: malId ? parseInt(malId, 10) : null,
-      });
-    }
-  } else {
-    // 1. AniZip episodes if available
-    let resolvedEps: EpisodeDetail[] | null = null;
-    if (anilistId) {
-      try {
-        resolvedEps = await fetchEpisodesFromAniZip(anilistId, totalEps);
-      } catch {}
-    }
-
-    // 2. Kitsu episodes endpoint fallback
-    if (!resolvedEps || resolvedEps.length === 0) {
-      try {
-        const kEpsRes = await kitsuFetchJson<any>(
-          `${KITSU_BASE}/anime/${kitsuId}/episodes?page[limit]=${Math.min(totalEps, 100)}&page[offset]=0`
-        );
-        if (kEpsRes?.data && Array.isArray(kEpsRes.data) && kEpsRes.data.length > 0) {
-          resolvedEps = kEpsRes.data.map((ep: any) => {
-            const epNum = ep.attributes?.number || ep.attributes?.relativeNumber || 1;
-            const epTitle = isMovieActive ? animeItem.name : (ep.attributes?.canonicalTitle || ep.attributes?.titles?.en_us || ep.attributes?.titles?.en_jp || `Episode ${epNum}`);
-            const epThumb = ep.attributes?.thumbnail?.original || null;
-            return {
-              episodeId: `${effectiveId}-${epNum}`,
-              episodeNum: epNum,
-              title: epTitle,
-              description: cleanAnimeDescription(ep.attributes?.synopsis || ep.attributes?.description),
-              thumbnail: epThumb,
-              releasedDate: ep.attributes?.airdate || null,
-              isFiller: false,
-              isRecap: false,
-              malUrl: malId ? `https://myanimelist.net/anime/${malId}/episode/${epNum}` : null,
-              runtime: ep.attributes?.length || null,
-            };
-          });
-        }
-      } catch {}
-    }
-
-    if (resolvedEps && resolvedEps.length > 0) {
-      if (isMovieActive) {
-        const firstEp = resolvedEps[0];
-        firstEp.title = animeItem.name || "Complete Movie";
-        episodes.push(firstEp);
-      } else {
-        episodes.push(...resolvedEps);
-      }
-    }
-
-    // Fill missing numbers
-    const existingNums = new Set(episodes.map(e => e.episodeNum));
-    const maxCount = isMovieActive ? 1 : Math.min(totalEps, epLimit);
-    for (let i = 1; i <= maxCount; i++) {
-      if (!existingNums.has(i)) {
+  if (!skipEpisodes) {
+    if (isUnreleased) {
+      const targetCount = isMovieActive ? 1 : isSpecialFormat ? 1 : Math.min(totalEps || 12, epLimit);
+      for (let i = 1; i <= targetCount; i++) {
         episodes.push({
           episodeId: `${effectiveId}-${i}`,
           episodeNum: i,
           title: (isMovieActive || isSpecialFormat) && i === 1 ? animeItem.name : `Episode ${i}`,
           description: isMovieActive ? animeItem.description || null : null,
           thumbnail: isMovieActive ? animeItem.poster || null : null,
-          malUrl: malId ? `https://myanimelist.net/anime/${malId}/episode/${i}` : null,
+          malUrl: null,
           releasedDate: null,
           isFiller: false,
           isRecap: false,
+          isReleased: false,
+          seasonNum: 1,
+          seasonId: effectiveId,
+          seasonName: animeItem.name,
+          seasonMalId: malId ? parseInt(malId, 10) : null,
         });
       }
-    }
+    } else {
+      let resolvedEps: EpisodeDetail[] | null = null;
+      if (anilistId) {
+        try {
+          resolvedEps = await fetchEpisodesFromAniZip(anilistId, totalEps);
+        } catch {}
+      }
 
-    if (isMovieActive && episodes.length > 1) {
-      episodes.splice(1);
-    }
+      if (!resolvedEps || resolvedEps.length === 0) {
+        resolvedEps = await fetchEpisodesFromKitsu(`kitsu-${kitsuId}`, totalEps ?? epLimit, {
+          deadlineMs: 3000,
+        }).catch(() => null);
+      }
 
-    episodes.sort((a, b) => a.episodeNum - b.episodeNum);
-    episodes.forEach(ep => {
-      ep.seasonNum = 1;
-      ep.seasonId = effectiveId;
-      ep.seasonName = animeItem.name;
-      ep.seasonMalId = malId ? parseInt(malId, 10) : null;
-    });
+      if (resolvedEps && resolvedEps.length > 0) {
+        if (isMovieActive) {
+          const firstEp = { ...resolvedEps[0], title: animeItem.name || "Complete Movie" };
+          episodes.push(firstEp);
+        } else {
+          episodes.push(...resolvedEps);
+        }
+      }
+
+      const existingNums = new Set(episodes.map((e) => e.episodeNum));
+      const maxCount = isMovieActive ? 1 : Math.min(totalEps || episodes.length || 12, epLimit);
+      for (let i = 1; i <= maxCount; i++) {
+        if (!existingNums.has(i)) {
+          episodes.push({
+            episodeId: `${effectiveId}-${i}`,
+            episodeNum: i,
+            title: (isMovieActive || isSpecialFormat) && i === 1 ? animeItem.name : `Episode ${i}`,
+            description: isMovieActive ? animeItem.description || null : null,
+            thumbnail: isMovieActive ? animeItem.poster || null : null,
+            malUrl: malId ? `https://myanimelist.net/anime/${malId}/episode/${i}` : null,
+            releasedDate: null,
+            isFiller: false,
+            isRecap: false,
+          });
+        }
+      }
+
+      if (isMovieActive && episodes.length > 1) {
+        episodes.splice(1);
+      }
+
+      episodes.sort((a, b) => a.episodeNum - b.episodeNum);
+      episodes.forEach((ep) => {
+        ep.seasonNum = 1;
+        ep.seasonId = effectiveId;
+        ep.seasonName = animeItem.name;
+        ep.seasonMalId = malId ? parseInt(malId, 10) : null;
+      });
+    }
   }
 
   const tmdbSeasonMap: Record<string, number> = {};
@@ -1048,12 +953,14 @@ export async function getAnimeDetailsViaKitsu(
   return {
     anime: animeItem,
     episodes,
-    totalEpisodes: isMovieFormat ? 1 : (episodes.length > 0 ? episodes.length : totalEps),
+    totalEpisodes: isMovieFormat ? 1 : totalEps ?? (episodes.length > 0 ? episodes.length : null),
     seasons: seasonsList,
     openedSeasonId: effectiveId,
     franchiseNodes,
     tmdbId: isMovieFormat ? null : tmdbId,
-    tmdbSeasonMap,
+    tmdbSeason: isMovieFormat ? null : activeSeason?.tmdbSeasonNumber ?? tmdbSeasonNumber,
+    episodeOffset: isMovieFormat ? 0 : activeSeason?.episodeOffset ?? episodeOffset,
+    tmdbSeasonMap: Object.keys(tmdbSeasonMap).length ? tmdbSeasonMap : undefined,
   };
 }
 
@@ -1148,96 +1055,115 @@ export function extractFranchiseKeywords(title: string): string {
   return clean.trim();
 }
 
-export async function discoverFranchiseNodesViaKitsu(title: string, currentKitsuId?: string): Promise<FranchiseNode[]> {
+/**
+ * Bounded franchise discovery via Kitsu (strict 3s deadline, concurrency <= 6, cached AniZip).
+ * Intended ONLY for `/api/anime/[id]/watch-order` — NEVER call synchronously inside `/meta`.
+ */
+export async function discoverFranchiseNodesViaKitsu(
+  title: string,
+  _currentKitsuId?: string
+): Promise<FranchiseNode[]> {
   const keyword = extractFranchiseKeywords(title);
   if (!keyword || keyword.length < 2) return [];
 
-  // Punctuation like colons/hyphens can break Kitsu's search filter, replace with spaces
+  const deadlineAt = Date.now() + 3000;
   const searchWord = keyword.replace(/[:\-_]/g, " ").replace(/\s+/g, " ").trim();
-  const url = `${KITSU_BASE}/anime?filter[text]=${encodeURIComponent(searchWord)}&page[limit]=20&sort=-userCount`;
-  const res = await kitsuFetchJson<any>(url);
+  const url = `${KITSU_BASE}/anime?filter[text]=${encodeURIComponent(searchWord)}&page[limit]=15&sort=-userCount`;
+  const res = await kitsuFetchJson<any>(url, 1800);
   if (!res?.data || !Array.isArray(res.data) || res.data.length === 0) return [];
 
   const keywordLower = keyword.toLowerCase();
   const currentYear = new Date().getFullYear();
 
-  const matched = res.data.filter((item: any) => {
-    const attr = item.attributes || {};
-    const subtype = (attr.subtype || "").toUpperCase();
+  const matched = res.data
+    .filter((item: any) => {
+      const attr = item.attributes || {};
+      const subtype = (attr.subtype || "").toUpperCase();
+      if (subtype === "MUSIC") return false;
 
-    // 1. Never include music videos / character songs in franchise seasons
-    if (subtype === "MUSIC") return false;
+      let year: number | null = null;
+      if (attr.startDate) {
+        const d = new Date(attr.startDate);
+        if (!isNaN(d.getTime())) year = d.getUTCFullYear();
+      }
+      const eps = attr.episodeCount;
+      if (
+        (attr.status === "unreleased" || attr.status === "tba" || (year && year > currentYear)) &&
+        (!eps || eps === 0)
+      ) {
+        return false;
+      }
 
-    // 2. Filter out unreleased placeholder seasons with 0 episodes from future years
-    let year: number | null = null;
-    if (attr.startDate) {
-      const d = new Date(attr.startDate);
-      if (!isNaN(d.getTime())) year = d.getFullYear();
-    }
-    const eps = attr.episodeCount;
-    if ((attr.status === "unreleased" || attr.status === "tba" || (year && year > currentYear)) && (!eps || eps === 0)) {
-      return false;
-    }
+      const titles = [
+        attr.canonicalTitle,
+        attr.titles?.en,
+        attr.titles?.en_jp,
+        attr.titles?.ja_jp,
+      ]
+        .filter(Boolean)
+        .map((t: string) => t.toLowerCase());
 
-    // 3. Strict Title Anchor Matching — candidate MUST contain the franchise anchor keyword
-    const titles = [
-      attr.canonicalTitle,
-      attr.titles?.en,
-      attr.titles?.en_jp,
-      attr.titles?.ja_jp
-    ].filter(Boolean).map((t: string) => t.toLowerCase());
-
-    return titles.some((t: string) => t.includes(keywordLower));
-  });
+      return titles.some((t: string) => t.includes(keywordLower));
+    })
+    .slice(0, 12);
 
   if (matched.length === 0) return [];
 
-  const nodes: FranchiseNode[] = await Promise.all(matched.map(async (m: any) => {
-    const attr = m.attributes || {};
-    const subtype = (attr.subtype || "TV").toUpperCase();
-    const isMovie = subtype === "MOVIE";
-    const kId = String(m.id);
+  const CONCURRENCY = 5; // strictly <= 6
+  const results: FranchiseNode[] = new Array(matched.length);
+  let cursor = 0;
 
-    let anilistId: number | null = null;
-    let malId: number | null = null;
-    try {
-      const az = await fetch(`https://api.ani.zip/mappings?kitsu_id=${kId}`, {
-        signal: AbortSignal.timeout(4000),
-        headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
-        next: { revalidate: 86400 } as any,
-      });
-      if (az.ok) {
-        const azData = await az.json();
-        if (azData?.mappings?.anilist_id) anilistId = parseInt(String(azData.mappings.anilist_id), 10);
-        if (azData?.mappings?.mal_id) malId = parseInt(String(azData.mappings.mal_id), 10);
+  const worker = async () => {
+    while (cursor < matched.length) {
+      const idx = cursor++;
+      const m = matched[idx];
+      const attr = m.attributes || {};
+      const subtype = (attr.subtype || "TV").toUpperCase();
+      const isMovie = subtype === "MOVIE";
+      const kId = String(m.id);
+
+      let anilistId: number | null = null;
+      let malId: number | null = null;
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs > 250) {
+        const azData = await withDeadline(
+          getRawAniZipData(`kitsu_id=${kId}`),
+          Math.min(remainingMs, 1200),
+          null
+        );
+        if (azData?.mappings?.anilist_id) {
+          const parsed = parseInt(String(azData.mappings.anilist_id), 10);
+          if (!isNaN(parsed)) anilistId = parsed;
+        }
+        if (azData?.mappings?.mal_id) {
+          const parsed = parseInt(String(azData.mappings.mal_id), 10);
+          if (!isNaN(parsed)) malId = parsed;
+        }
       }
-    } catch {}
 
-    const year = attr.startDate ? new Date(attr.startDate).getFullYear() : null;
-    let status = "FINISHED";
-    if (attr.status === "current") status = "RELEASING";
-    else if (attr.status === "upcoming" || attr.status === "unreleased") status = "NOT_YET_RELEASED";
+      const year = attr.startDate ? new Date(attr.startDate).getUTCFullYear() : null;
+      let status = "FINISHED";
+      if (attr.status === "current") status = "RELEASING";
+      else if (attr.status === "upcoming" || attr.status === "unreleased") status = "NOT_YET_RELEASED";
 
-    return {
-      id: anilistId ? anilistId : (`kitsu-${kId}` as any),
-      idMal: malId,
-      title: pickKitsuEnglishTitle(attr, "Related").title,
-      episodes: isMovie ? 1 : (attr.episodeCount || null),
-      seasonYear: year,
-      status,
-      format: subtype,
-      duration: attr.episodeLength || null,
-      coverImage: attr.posterImage?.large || attr.posterImage?.original || null,
-      bannerImage: attr.coverImage?.large || attr.coverImage?.original || null,
-    };
-  }));
+      const epCount = isMovie ? 1 : attr.episodeCount || null;
+      results[idx] = {
+        id: anilistId ? anilistId : (`kitsu-${kId}` as any),
+        idMal: malId,
+        title: pickKitsuEnglishTitle(attr, "Related").title,
+        episodes: epCount,
+        totalEpisodes: epCount,
+        seasonYear: year && !isNaN(year) ? year : null,
+        status,
+        format: subtype,
+        duration: attr.episodeLength || null,
+        coverImage: attr.posterImage?.large || attr.posterImage?.original || null,
+        bannerImage: attr.coverImage?.large || attr.coverImage?.original || null,
+      };
+    }
+  };
 
-  const formatOrder: Record<string, number> = { TV: 0, TV_SHORT: 1, ONA: 2, OVA: 3, SPECIAL: 4, MOVIE: 5 };
-  nodes.sort((a, b) => {
-    const yA = a.seasonYear || 9999, yB = b.seasonYear || 9999;
-    if (yA !== yB) return yA - yB;
-    return (formatOrder[a.format || "TV"] ?? 6) - (formatOrder[b.format || "TV"] ?? 6);
-  });
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, matched.length) }, worker));
 
-  return nodes;
+  return sortFranchiseEntries(results.filter(Boolean));
 }

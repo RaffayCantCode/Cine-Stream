@@ -3,6 +3,7 @@ export interface FranchiseItem {
   media_type: "movie" | "tv" | "anime";
   tmdb_type?: "movie" | "tv";
   anilist_id?: number;
+  id_mal?: number;
   title?: string;
   episodes?: number;
   release_date?: string;
@@ -393,7 +394,7 @@ export const FRANCHISES: FranchiseDefinition[] = [
       { id: 116674, media_type: "anime", anilist_id: 116674, title: "Bleach: Thousand-Year Blood War (Part 1)", episodes: 13, release_date: "2022-10-11", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx116674-p3zK4PUX2Aag.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 0 },
       { id: 159322, media_type: "anime", anilist_id: 159322, title: "Bleach: Thousand-Year Blood War - The Separation (Part 2)", episodes: 13, release_date: "2023-07-08", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx159322-Sp1GflRhE6Po.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 13 },
       { id: 169755, media_type: "anime", anilist_id: 169755, title: "Bleach: Thousand-Year Blood War - The Conflict (Part 3)", episodes: 13, release_date: "2024-10-05", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx169755-Rqb7MjnzdTc6.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 26 },
-      { id: 185874, media_type: "anime", anilist_id: 185874, title: "Bleach: Thousand-Year Blood War - The Calamity (Part 4)", episodes: 13, release_date: "2026-07-25", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx185874-aU3e6tBT6wwA.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 40 },
+      { id: 185874, media_type: "anime", anilist_id: 185874, title: "Bleach: Thousand-Year Blood War - The Calamity (Part 4)", episodes: 13, release_date: "2026-07-25", poster_path: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx185874-aU3e6tBT6wwA.jpg", tmdb_id: 30984, tmdb_season_number: 2, episode_offset: 39 },
     ]
   },
   {
@@ -926,17 +927,65 @@ export const FRANCHISES: FranchiseDefinition[] = [
 ];
 
 const ANIME_FRANCHISE_ALIASES: Record<string, string[]> = {
-  "attack-on-titan": ["attack on titan", "shingeki no kyojin", "aot"],
+  "attack-on-titan": ["attack on titan", "shingeki no kyojin"],
   "demon-slayer": ["demon slayer", "kimetsu no yaiba"],
-  "my-hero-academia": ["my hero academia", "boku no hero academia", "mha"],
-  "jujutsu-kaisen": ["jujutsu kaisen", "jjk"],
-  "naruto": ["naruto", "boruto", "shippuden"],
-  "dragon-ball": ["dragon ball", "dragonball", "dbz", "daima"],
+  "my-hero-academia": ["my hero academia", "boku no hero academia"],
+  "jujutsu-kaisen": ["jujutsu kaisen"],
+  "naruto": ["naruto", "boruto"],
+  "dragon-ball": ["dragon ball", "dragonball", "dragon ball daima"],
   "bleach": ["bleach", "sennen kessen", "thousand-year blood war"],
   "pokemon": ["pokemon", "pokémon", "pocket monsters"],
-  "fate-series": ["fate", "stay night", "unlimited blade works", "heaven's feel", "apocrypha", "grand order", "fate/zero"],
-  "jojo": ["jojo", "stardust crusaders", "diamond is unbreakable", "golden wind", "stone ocean", "phantom blood", "steel ball run"],
+  "fate-series": [
+    "fate/zero",
+    "fate/stay night",
+    "fate/apocrypha",
+    "fate/grand order",
+    "fate/strange fake",
+    "fate zero",
+    "fate stay night",
+    "unlimited blade works",
+    "heaven's feel",
+  ],
+  "jojo": [
+    "jojo's bizarre adventure",
+    "jojos bizarre adventure",
+    "stardust crusaders",
+    "diamond is unbreakable",
+    "golden wind",
+    "stone ocean",
+    "phantom blood",
+    "steel ball run",
+  ],
 };
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeFranchiseMatchTitle(raw: string): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s*(?:season|part|cour|arc|\d+(?:st|nd|rd|th)\s+season|the\s+final|final\s+season).*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function titleMatchesFranchiseAlias(cleanTitle: string, alias: string): boolean {
+  if (!cleanTitle || cleanTitle.length < 4 || !alias || alias.length < 4) return false;
+  if (cleanTitle === alias) return true;
+  // Whole-word prefix or exact phrase boundary match — NEVER `alias.includes(cleanTitle)`!
+  if (
+    cleanTitle.startsWith(`${alias} `) ||
+    cleanTitle.startsWith(`${alias}:`) ||
+    cleanTitle.startsWith(`${alias}-`) ||
+    cleanTitle.startsWith(`${alias}/`)
+  ) {
+    return true;
+  }
+  const re = new RegExp(`(?:^|[\\s:\\-–—/])${escapeRegExp(alias)}(?:$|[\\s:\\-–—/])`, "i");
+  return re.test(cleanTitle);
+}
 
 export function getFranchiseAnimeItem(idOrTmdbId: number | string): FranchiseItem | null {
   if (!idOrTmdbId) return null;
@@ -957,12 +1006,14 @@ export function getFranchiseAnimeItem(idOrTmdbId: number | string): FranchiseIte
     }
   }
 
-  // 2. Fallback: match by tmdb_id
-  for (const franchise of FRANCHISES) {
-    const item = (franchise.items || []).find(
-      i => i.media_type === "anime" && i.tmdb_id === numId
-    );
-    if (item) return item;
+  // 2. Fallback: match by tmdb_id ONLY when explicitly prefixed with "tmdb-"
+  if (isExplicitTmdb) {
+    for (const franchise of FRANCHISES) {
+      const item = (franchise.items || []).find(
+        i => i.media_type === "anime" && i.tmdb_id === numId
+      );
+      if (item) return item;
+    }
   }
   return null;
 }
@@ -982,20 +1033,29 @@ function parseSeasonNumber(title: string): number | null {
   return null;
 }
 
-export function getCuratedAnimeFranchiseNodes(anilistId: number, title?: string): any[] | null {
-  const normTitle = (title || "").toLowerCase();
-  
+export function getCuratedAnimeFranchiseNodes(
+  anilistId: number,
+  title?: string,
+  malIdByAnilistId?: Map<number, number>
+): any[] | null {
+  const cleanTitle = normalizeFranchiseMatchTitle(title || "");
+
   for (const franchise of FRANCHISES) {
-    const animeItems = (franchise.items || []).filter(i => i.media_type === "anime" && (i.anilist_id || i.id));
+    const animeItems = (franchise.items || []).filter(
+      (i) => i.media_type === "anime" && (i.anilist_id || i.id)
+    );
     if (animeItems.length <= 1) continue;
 
-    const matchesId = anilistId > 0 && animeItems.some(i => i.anilist_id === anilistId || i.id === anilistId || i.tmdb_id === anilistId);
-    const cleanTitle = normTitle.replace(/\s*(season|part|cour|arc|\dth|\dnd|\drd|\dst).*/i, "").trim();
+    // Require exact AniList/item ID match (never collide AniList ID with tmdb_id!)
+    const matchesId =
+      anilistId > 0 &&
+      animeItems.some((i) => i.anilist_id === anilistId || i.id === anilistId);
+
     const aliases = ANIME_FRANCHISE_ALIASES[franchise.id] || [];
-    const matchesTitle = normTitle && (
-      franchise.name.toLowerCase().includes(cleanTitle) ||
-      aliases.some(alias => cleanTitle.includes(alias) || alias.includes(cleanTitle))
-    );
+    const matchesTitle =
+      !matchesId &&
+      cleanTitle.length >= 4 &&
+      aliases.some((alias) => titleMatchesFranchiseAlias(cleanTitle, alias));
 
     if (matchesId || matchesTitle) {
       const seenIds = new Set<string>();
@@ -1006,7 +1066,7 @@ export function getCuratedAnimeFranchiseNodes(anilistId: number, title?: string)
         }
         const itemTitleLower = (item.title || "").toLowerCase();
         const isMovie = item.tmdb_type === "movie" || itemTitleLower.includes("(movie)");
-        const isSpecial = itemTitleLower.includes("special");
+        const isSpecial = itemTitleLower.includes("special") && !isMovie;
         const format = isMovie ? "MOVIE" : isSpecial ? "SPECIAL" : "TV";
 
         const baseId = item.anilist_id || item.id;
@@ -1018,25 +1078,35 @@ export function getCuratedAnimeFranchiseNodes(anilistId: number, title?: string)
         }
         seenIds.add(String(uniqueId));
 
+        const resolvedMalId =
+          item.id_mal ??
+          (malIdByAnilistId && baseId ? malIdByAnilistId.get(Number(baseId)) ?? null : null);
+
         return {
           id: uniqueId,
           anilistId: item.anilist_id || item.id,
           curated: true,
-          idMal: null,
+          idMal: resolvedMalId,
           title: item.title || franchise.name,
-          episodes: item.episodes || (isMovie || isSpecial ? 1 : 12),
+          episodes: item.episodes || (isMovie || isSpecial ? 1 : null),
+          totalEpisodes: item.episodes || (isMovie || isSpecial ? 1 : null),
           season: null,
           seasonYear: item.release_date ? parseInt(item.release_date.substring(0, 4), 10) : null,
-          format: format,
+          format,
           status: item.status || "FINISHED",
-          tmdbId: item.tmdb_id || item.id,
-          tmdbSeasonNumber: item.tmdb_season_number !== undefined
-            ? item.tmdb_season_number
-            : (!isMovie && !isSpecial ? (parseSeasonNumber(item.title || "") ?? null) : null),
+          tmdbId: item.tmdb_id || null,
+          tmdbSeasonNumber:
+            item.tmdb_season_number !== undefined
+              ? item.tmdb_season_number
+              : !isMovie && !isSpecial
+              ? parseSeasonNumber(item.title || "") ?? null
+              : null,
           episodeOffset: item.episode_offset || 0,
           seasonLabel: item.season_label || null,
           coverImage: poster,
-          bannerImage: franchise.backdrop_path?.startsWith("/") ? `https://image.tmdb.org/t/p/original${franchise.backdrop_path}` : franchise.backdrop_path,
+          bannerImage: franchise.backdrop_path?.startsWith("/")
+            ? `https://image.tmdb.org/t/p/original${franchise.backdrop_path}`
+            : franchise.backdrop_path,
         };
       });
     }

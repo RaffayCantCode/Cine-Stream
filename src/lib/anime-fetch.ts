@@ -4,6 +4,15 @@
 import { tmdbFetch, searchTmdbShow, searchTmdbMovie } from "./tmdb";
 import { getCuratedAnimeFranchiseNodes, getFranchiseAnimeItem } from "./franchises";
 import { recordPrimarySuccess, recordPrimaryFailure, shouldAttemptPrimary, isPrimaryAvailable } from "./anime-health";
+import {
+  SPECIAL_ANIME_REGEX,
+  classifyAnimeEntry,
+  sortFranchiseEntries,
+  assignSeasonBadges,
+  parseSeasonNumberFromTitle,
+} from "./anime-season-classifier";
+
+export { parseSeasonNumberFromTitle };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. TYPES
@@ -24,6 +33,8 @@ export interface AnimeItem {
   description?: string;
   genres?: string[];
   status?: string | null;
+  isOngoing?: boolean;
+  countryOfOrigin?: string | null;
   season?: string | null;
   seasonYear?: number | null;
   format?: string | null;
@@ -45,11 +56,13 @@ export interface SeasonInfo {
   id: string;
   name: string;
   seasonLabel: string;
-  totalEpisodes: number;
+  totalEpisodes: number | null;
   isCurrent: boolean;
+  isOngoing?: boolean;
   idMal?: number | null;
   seasonYear?: number | null;
   status?: string | null;
+  format?: string | null;
   tmdbSeasonNumber?: number | null;
   tmdbId?: number | null;
   episodeOffset?: number;
@@ -95,8 +108,10 @@ export interface FranchiseNode {
   tmdbId?: number | null;
   tmdbSeasonNumber?: number | null;
   episodeOffset?: number;
+  seasonLabel?: string | null;
   anilistId?: number | null;
   curated?: boolean;
+  startDate?: { year?: number | null; month?: number | null; day?: number | null } | null;
 }
 
 export interface FillerLookup {
@@ -153,7 +168,7 @@ const FILLER_BASE = "https://www.animefillerlist.com/shows";
  * search on a flaky connection). Those requests can hang for the full fetch
  * timeout, which used to make first-visit anime pages feel broken.
  */
-function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+export function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([
     promise.catch(() => fallback),
     new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
@@ -217,14 +232,16 @@ interface DetailsCacheEntry {
   timestamp: number;
 }
 
-interface AnimeDetailsResult {
+export interface AnimeDetailsResult {
   anime: AnimeItem;
   episodes: EpisodeDetail[];
-  totalEpisodes: number;
+  totalEpisodes: number | null;
   seasons: SeasonInfo[];
   openedSeasonId: string;
   franchiseNodes: FranchiseNode[];
   tmdbId?: number | null;
+  tmdbSeason?: number | null;
+  episodeOffset?: number;
   tmdbSeasonMap?: Record<string, number>;
 }
 
@@ -359,6 +376,7 @@ function transformAniList(media: any): AnimeItem | null {
     : null;
 
   const englishTitle = pickValidEnglishTitle(media.title?.english);
+  const isOngoing = ["RELEASING", "AIRING"].includes(String(status || "").toUpperCase());
 
   return {
     id: String(media.id),
@@ -371,11 +389,13 @@ function transformAniList(media: any): AnimeItem | null {
     bannerImage: media.bannerImage || null,
     backdrop: media.bannerImage || null,
     type: media.type || "TV",
-    episodes: { sub: media.episodes || null, dub: null },
+    episodes: { sub: typeof media.episodes === "number" && media.episodes > 0 ? media.episodes : null, dub: null },
     rating: media.averageScore ? (media.averageScore / 10).toFixed(1) : null,
     description: cleanAnimeDescription(media.description),
     genres: media.genres || [],
     status,
+    isOngoing,
+    countryOfOrigin: media.countryOfOrigin || null,
     season: media.season || null,
     seasonYear: media.seasonYear || null,
     format: media.format || null,
@@ -417,12 +437,14 @@ function deduplicate(items: AnimeItem[]): AnimeItem[] {
 function toNode(data: any): FranchiseNode | null {
   const id = Number(data?.id);
   if (!id || isNaN(id)) return null;
+  const rawEps = typeof data.episodes === "object" ? data.episodes?.sub : data.episodes;
+  const episodes = typeof rawEps === "number" && rawEps > 0 ? rawEps : null;
   return {
     id,
     idMal: data.idMal ? Number(data.idMal) : null,
     title: data.title?.english || data.title?.romaji || data.title?.native || data.name || "",
-    episodes: (typeof data.episodes === "object" ? data.episodes?.sub : data.episodes) || null,
-    totalEpisodes: (typeof data.episodes === "object" ? data.episodes?.sub : data.episodes) || null,
+    episodes,
+    totalEpisodes: episodes,
     season: data.season || null,
     seasonYear: data.seasonYear || null,
     status: data.status || null,
@@ -430,176 +452,185 @@ function toNode(data: any): FranchiseNode | null {
     duration: data.duration || null,
     coverImage: data.coverImage?.extraLarge || data.coverImage?.large || data.poster || null,
     bannerImage: data.bannerImage || null,
+    startDate: data.startDate || null,
   };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6. FRANCHISE & SEASON BUILDING — SINGLE CANONICAL IMPLEMENTATION
+// 6. FRANCHISE & SEASON BUILDING — DELEGATED TO CANONICAL CLASSIFIER
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FRANCHISE_RELS = new Set(["SEQUEL", "PREQUEL", "ALTERNATIVE", "PARENT", "SIDE_STORY", "SPIN_OFF"]);
-const FATE_ORDER = [10087, 11741, 356, 19603, 20792, 20791, 21718, 21719];
-const SEASON_ORDER = ["WINTER", "SPRING", "SUMMER", "FALL"];
-const FORMAT_ORDER: Record<string, number> = { TV: 0, TV_SHORT: 1, ONA: 2, OVA: 3, SPECIAL: 4, MOVIE: 5 };
 
 export function sortFranchiseNodes(nodes: FranchiseNode[]): FranchiseNode[] {
-  return [...nodes].sort((a, b) => {
-    const iA = FATE_ORDER.indexOf(Number(a.id));
-    const iB = FATE_ORDER.indexOf(Number(b.id));
-    if (iA !== -1 && iB !== -1) return iA - iB;
-    if (iA !== -1) return -1;
-    if (iB !== -1) return 1;
-
-    // TMDB season numbers take priority if same show
-    if (a.tmdbId && b.tmdbId && String(a.tmdbId) === String(b.tmdbId)) {
-      if (a.tmdbSeasonNumber && b.tmdbSeasonNumber && a.tmdbSeasonNumber !== b.tmdbSeasonNumber) {
-        return a.tmdbSeasonNumber - b.tmdbSeasonNumber;
-      }
-      if (a.tmdbSeasonNumber === b.tmdbSeasonNumber) {
-        const offDiff = (a.episodeOffset || 0) - (b.episodeOffset || 0);
-        if (offDiff !== 0) return offDiff;
-      }
-    }
-
-    const yA = a.seasonYear || 9999;
-    const yB = b.seasonYear || 9999;
-    if (yA !== yB) return yA - yB;
-    const fA = FORMAT_ORDER[a.format || "TV"] ?? 6;
-    const fB = FORMAT_ORDER[b.format || "TV"] ?? 6;
-    if (fA !== fB) return fA - fB;
-    return SEASON_ORDER.indexOf(a.season || "FALL") - SEASON_ORDER.indexOf(b.season || "FALL");
-  });
+  return sortFranchiseEntries(nodes);
 }
 
-export function parseSeasonNumberFromTitle(title: string): number | null {
-  if (!title) return null;
-  const lower = title.toLowerCase().trim();
-  if (/\b(special|specials|ova|oav|movie|the\s+movie|film|gekijouban|recap|summary|omake|bonus|blooper)\b/i.test(lower)) {
-    return null;
-  }
-  const m = lower.match(/\bseason\s*([0-9]+)\b/);
-  if (m) return parseInt(m[1], 10);
-  const ordMatch = lower.match(/\b([0-9]+)(?:st|nd|rd|th)\s+season\b/);
-  if (ordMatch) return parseInt(ordMatch[1], 10);
-  const ordinals: Record<string, number> = {
-    "first season": 1, "1st season": 1,
-    "second season": 2, "2nd season": 2,
-    "third season": 3, "3rd season": 3,
-    "fourth season": 4, "4th season": 4,
-    "fifth season": 5, "5th season": 5,
-    "sixth season": 6, "6th season": 6,
-    "seventh season": 7, "7th season": 7,
-    "eighth season": 8, "8th season": 8,
-  };
-  for (const [k, v] of Object.entries(ordinals)) {
-    if (new RegExp(`\\b${k}\\b`, "i").test(lower)) return v;
-  }
-  if (/attack on titan|shingeki no kyojin/i.test(lower) && /\bfinal season\b/i.test(lower)) {
-    return 4;
-  }
-  const seasonShort = lower.match(/\bs([1-9][0-9]?)\b/);
-  if (seasonShort) return parseInt(seasonShort[1], 10);
-
-  if (!/\b(part|cour|vol|volume|ep|episode|chapter|act)\b/i.test(lower)) {
-    const endNum = lower.match(/(?:\s+|:)([2-9])$/);
-    if (endNum) return parseInt(endNum[1], 10);
-  }
-  return null;
-}
-
-const SPECIAL_ANIME_REGEX = /\b(ova|oav|special|specials|chibi|petit|spin-?off|picture\s+drama|audio\s+drama|recap|summary|digest|omake|bonus|blooper|interlude|side\s+story|preview|pv|tokubetsu|collab|crossover)\b/i;
-
-export function buildSeasonList(nodes: FranchiseNode[], currentId: number): SeasonInfo[] {
+export function buildSeasonList(nodes: FranchiseNode[], currentId: number | string): SeasonInfo[] {
   const sorted = sortFranchiseNodes(nodes);
-  let tvCount = 0, movieCount = 0, ovaCount = 0, specialCount = 0;
+  const mainSeasonNodes: FranchiseNode[] = [];
+  const kindByNode = new Map<FranchiseNode, ReturnType<typeof classifyAnimeEntry>>();
 
-  const seasons: SeasonInfo[] = sorted.map(node => {
-    const shortMovie = node.format === "MOVIE" && (node.episodes || 1) <= 1 && (node.duration || 0) > 0 && node.duration! < 40;
-    const isMovie = node.format === "MOVIE" && !shortMovie;
-    const hasExplicitMainMarker = /\b(season|stage|part\s*\d+|cour\s*\d+|arc|final)\b/i.test(node.title) || Boolean(node.curated && node.tmdbSeasonNumber);
-    const isShortOna = node.format === "ONA" && ((node.duration && node.duration <= 15) || (!hasExplicitMainMarker && (node.episodes || 0) > 0 && (node.episodes || 0) <= 2 && (!node.duration || node.duration <= 25)));
-    const isSpecial = node.format === "SPECIAL" || shortMovie || node.format === "TV_SHORT" || isShortOna || SPECIAL_ANIME_REGEX.test(node.title);
-    const isOva = node.format === "OVA";
+  for (const node of sorted) {
+    const kind = classifyAnimeEntry(node);
+    kindByNode.set(node, kind);
+    if (kind === "season") mainSeasonNodes.push(node);
+  }
 
-    let label = (node as any).seasonLabel || "";
+  const badgedMain = assignSeasonBadges(mainSeasonNodes);
+  const badgeByNode = new Map<FranchiseNode, { longLabel: string; resolvedSeasonNumber: number }>();
+  for (let i = 0; i < mainSeasonNodes.length; i++) {
+    badgeByNode.set(mainSeasonNodes[i], {
+      longLabel: badgedMain[i].longLabel,
+      resolvedSeasonNumber: badgedMain[i].resolvedSeasonNumber,
+    });
+  }
+
+  let movieCount = 0;
+  let ovaCount = 0;
+  let specialCount = 0;
+  const currentIdStr = String(currentId).trim();
+
+  const seasons: SeasonInfo[] = sorted.map((node) => {
+    const kind = kindByNode.get(node) || "season";
+    const isMovie = kind === "movie";
+
+    let label = node.seasonLabel || "";
     if (!label) {
-      if (isMovie) { movieCount++; label = `Movie ${movieCount}`; }
-      else if (isOva) { ovaCount++; label = `OVA ${ovaCount}`; }
-      else if (isSpecial) { specialCount++; label = `Special ${specialCount}`; }
-      else {
-        const sNum = node.tmdbSeasonNumber || null;
-        const explicitSeason = node.title.match(/season\s*(\d+)/i) || node.title.match(/(\d+)(?:st|nd|rd|th)\s+season/i);
-        const explicitPart = node.title.match(/(?:part|cour)\s*(\d+)/i);
-        const partNum = explicitPart ? parseInt(explicitPart[1], 10) : null;
-        const isFinal = /\b(final\s+season|the\s+final)\b/i.test(node.title);
-
-        if (sNum) {
-          tvCount = Math.max(tvCount, sNum);
-          if (node.episodeOffset && node.episodeOffset > 0) {
-            label = `Season ${sNum} Part 2`;
-          } else if (explicitPart && (partNum === 2 || partNum === 3) && explicitSeason) {
-            label = `Season ${sNum} Part ${partNum}`;
-          } else {
-            label = `Season ${sNum}`;
-          }
-        } else if (explicitSeason) {
-          const parsed = parseInt(explicitSeason[1], 10);
-          tvCount = Math.max(tvCount, parsed);
-          if (partNum && (partNum === 2 || partNum === 3)) {
-            label = `Season ${parsed} Part ${partNum}`;
-          } else {
-            label = `Season ${parsed}`;
-          }
-        } else if (isFinal) {
-          const finalNum = Math.max(tvCount + 1, 4);
-          if (partNum && (partNum === 2 || partNum === 3) && tvCount >= 4) {
-            label = `Season ${tvCount} Part ${partNum}`;
-          } else {
-            tvCount = finalNum;
-            label = `Season ${finalNum}`;
-          }
-        } else if (partNum && (partNum === 2 || partNum === 3) && tvCount > 0 && !node.title.toLowerCase().includes("jojo")) {
-          label = `Season ${tvCount} Part ${partNum}`;
-        } else {
-          tvCount++;
-          label = `Season ${tvCount}`;
-        }
+      if (isMovie) {
+        movieCount++;
+        label = `Movie ${movieCount}`;
+      } else if (kind === "ova") {
+        ovaCount++;
+        label = `OVA ${ovaCount}`;
+      } else if (kind === "special") {
+        specialCount++;
+        label = `Special ${specialCount}`;
+      } else {
+        label = badgeByNode.get(node)?.longLabel || "Season 1";
       }
     }
 
     let status = node.status || "";
-    if (!status) status = (node.seasonYear || 0) > new Date().getFullYear() ? "NOT_YET_RELEASED" : "FINISHED";
+    if (!status) {
+      status = (node.seasonYear || 0) > new Date().getFullYear() ? "NOT_YET_RELEASED" : "FINISHED";
+    }
+    const isOngoing = ["RELEASING", "AIRING"].includes(status.toUpperCase());
+
+    const rawEpCount = node.totalEpisodes || node.episodes || null;
+    const totalEpisodes = isMovie
+      ? 1
+      : rawEpCount && rawEpCount > 0 && rawEpCount !== 1500
+      ? rawEpCount
+      : null;
+
+    const isCurrent =
+      String(node.id) === currentIdStr ||
+      (node.anilistId != null && String(node.anilistId) === currentIdStr);
 
     return {
       id: String(node.id),
       name: node.title,
       seasonLabel: label,
-      totalEpisodes: isMovie ? 1 : Math.max((node as any).totalEpisodes || node.episodes || (node.status === "RELEASING" ? 1500 : 1), 1),
-      isCurrent: Number(node.id) === Number(currentId),
-      idMal: node.idMal,
-      seasonYear: node.seasonYear,
+      totalEpisodes,
+      isCurrent,
+      isOngoing,
+      idMal: node.idMal ?? null,
+      seasonYear: node.seasonYear ?? null,
       status,
+      format: node.format || null,
       tmdbId: node.tmdbId || null,
-      tmdbSeasonNumber: node.tmdbSeasonNumber || null,
+      tmdbSeasonNumber: node.tmdbSeasonNumber ?? null,
       episodeOffset: node.episodeOffset || 0,
       coverImage: node.coverImage || null,
       bannerImage: node.bannerImage || null,
+      startDate: node.startDate || null,
     };
   });
 
-  const filtered = seasons.filter(s =>
-    s.isCurrent ||
-    Boolean(s.seasonLabel) ||
-    ["final", "part", "chapter", "season", "arc", "prologue", "epilogue"].some(kw => s.name.toLowerCase().includes(kw))
+  const filtered = seasons.filter(
+    (s) =>
+      s.isCurrent ||
+      Boolean(s.seasonLabel) ||
+      ["final", "part", "chapter", "season", "arc", "prologue", "epilogue"].some((kw) =>
+        s.name.toLowerCase().includes(kw)
+      )
   );
 
   return filtered.length > 0 ? filtered : seasons.slice(0, 1);
 }
 
-export function getFastFranchiseNodes(startId: number, initialMedia?: any): FranchiseNode[] {
+function collectLiveMetadataMap(initialMedia?: any, aniZip?: any): {
+  malMap: Map<number, number>;
+  liveNodes: Map<number, FranchiseNode>;
+} {
+  const malMap = new Map<number, number>();
+  const liveNodes = new Map<number, FranchiseNode>();
+
+  if (initialMedia) {
+    const root = toNode(initialMedia);
+    if (root) {
+      const rid = Number(root.id);
+      liveNodes.set(rid, root);
+      if (root.idMal) malMap.set(rid, root.idMal);
+    }
+    for (const edge of initialMedia.relations?.edges || []) {
+      if (edge.node?.type !== "ANIME" || edge.node?.isAdult) continue;
+      const n = toNode(edge.node);
+      if (n) {
+        const nid = Number(n.id);
+        liveNodes.set(nid, n);
+        if (n.idMal) malMap.set(nid, n.idMal);
+      }
+    }
+  }
+
+  if (aniZip?.mappings?.anilist_id && aniZip?.mappings?.mal_id) {
+    const alId = parseInt(String(aniZip.mappings.anilist_id), 10);
+    const mId = parseInt(String(aniZip.mappings.mal_id), 10);
+    if (!isNaN(alId) && !isNaN(mId) && !malMap.has(alId)) {
+      malMap.set(alId, mId);
+    }
+  }
+
+  return { malMap, liveNodes };
+}
+
+function mergeCuratedNodesWithLive(
+  curatedNodes: FranchiseNode[],
+  liveNodes: Map<number, FranchiseNode>,
+  malMap: Map<number, number>
+): FranchiseNode[] {
+  return curatedNodes.map((node) => {
+    const lookupId = Number(node.anilistId || node.id);
+    const live = !isNaN(lookupId) ? liveNodes.get(lookupId) : undefined;
+    const idMal = node.idMal ?? live?.idMal ?? (!isNaN(lookupId) ? malMap.get(lookupId) ?? null : null);
+    if (!live && idMal === node.idMal) return node;
+    return {
+      ...node,
+      idMal,
+      startDate: node.startDate || live?.startDate || null,
+      season: node.season || live?.season || null,
+      status: live?.status || node.status,
+      episodes:
+        live?.status === "RELEASING" && live.episodes
+          ? Math.max(live.episodes, node.episodes || 0)
+          : node.episodes || live?.episodes || null,
+      totalEpisodes:
+        live?.status === "RELEASING" && live.totalEpisodes
+          ? Math.max(live.totalEpisodes, node.totalEpisodes || 0)
+          : node.totalEpisodes || live?.totalEpisodes || null,
+    };
+  });
+}
+
+export function getFastFranchiseNodes(startId: number, initialMedia?: any, aniZip?: any): FranchiseNode[] {
   const initialTitle = initialMedia?.title?.english || initialMedia?.title?.romaji || initialMedia?.name || undefined;
-  const curated = getCuratedAnimeFranchiseNodes(startId, initialTitle);
-  if (curated && curated.length > 1) return curated as FranchiseNode[];
+  const { malMap, liveNodes } = collectLiveMetadataMap(initialMedia, aniZip);
+  const curated = getCuratedAnimeFranchiseNodes(startId, initialTitle, malMap);
+  if (curated && curated.length > 1) {
+    return mergeCuratedNodesWithLive(curated as FranchiseNode[], liveNodes, malMap);
+  }
 
   const cached = FRANCHISE_GRAPH_CACHE.get(startId);
   if (cached && Date.now() - cached.timestamp < FRANCHISE_GRAPH_TTL) return cached.nodes;
@@ -620,8 +651,11 @@ export function getFastFranchiseNodes(startId: number, initialMedia?: any): Fran
 
 export async function buildFranchiseGraph(startId: number, initialMedia?: any): Promise<FranchiseNode[]> {
   const initialTitle = initialMedia?.title?.english || initialMedia?.title?.romaji || initialMedia?.name || undefined;
-  const curated = getCuratedAnimeFranchiseNodes(startId, initialTitle);
-  if (curated && curated.length > 1) return curated as FranchiseNode[];
+  const { malMap, liveNodes } = collectLiveMetadataMap(initialMedia);
+  const curated = getCuratedAnimeFranchiseNodes(startId, initialTitle, malMap);
+  if (curated && curated.length > 1) {
+    return mergeCuratedNodesWithLive(curated as FranchiseNode[], liveNodes, malMap);
+  }
 
   const cached = FRANCHISE_GRAPH_CACHE.get(startId);
   if (cached && Date.now() - cached.timestamp < FRANCHISE_GRAPH_TTL && cached.nodes.length > 1) return cached.nodes;
@@ -810,7 +844,7 @@ export async function getAnimeByGenre(genre: string, page = 1): Promise<AnimeIte
 
 const MEDIA_Q = `query ($id: Int) {
   Media(id: $id, type: ANIME, isAdult: false) {
-    id idMal isAdult title { romaji english native } coverImage { large extraLarge color } bannerImage
+    id idMal isAdult countryOfOrigin title { romaji english native } coverImage { large extraLarge color } bannerImage
     episodes genres averageScore description status type format season seasonYear duration trailer { id site } nextAiringEpisode { episode airingAt timeUntilAiring }
     airingSchedule(perPage: 100) { nodes { episode airingAt } }
     streamingEpisodes { title thumbnail url }
@@ -913,16 +947,11 @@ export async function getAnimeDetails(
     const parts = id.split("-");
     const tmdbNum = parseInt(parts[1], 10);
     if (!isNaN(tmdbNum)) {
-      const byTmdb = getFranchiseAnimeItem(tmdbNum);
+      const byTmdb = getFranchiseAnimeItem(`tmdb-${tmdbNum}`);
       if ((byTmdb as any)?.anilist_id) numId = (byTmdb as any).anilist_id;
       else {
-        try {
-          const az = await fetch(`https://api.ani.zip/mappings?themoviedb_id=${tmdbNum}`, { signal: AbortSignal.timeout(2500), headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT }, next: { revalidate: 86400 } as any });
-          if (az.ok) {
-            const azData = await az.json();
-            if (azData?.mappings?.anilist_id) numId = parseInt(String(azData.mappings.anilist_id), 10);
-          }
-        } catch {}
+        const azData = await withDeadline(getRawAniZipData(`themoviedb_id=${tmdbNum}`), 2000, null);
+        if (azData?.mappings?.anilist_id) numId = parseInt(String(azData.mappings.anilist_id), 10);
       }
     }
   }
@@ -1022,30 +1051,35 @@ export async function getAnimeDetails(
       ? media.nextAiringEpisode.episode - 1
       : null;
 
-  const resolvedMediaEpisodes = isMovie ? 1 : (
-    (typeof media.episodes === "number" && media.episodes > 0 ? media.episodes : null) ||
-    (aniZipEpisodeCount && nextAiringReleasedCount
-      ? Math.max(aniZipEpisodeCount, nextAiringReleasedCount)
-      : aniZipEpisodeCount || nextAiringReleasedCount) ||
-    (anime.episodes?.sub && anime.episodes.sub > 0 ? anime.episodes.sub : null) ||
-    (anime.status === "RELEASING" ? 1500 : 12)
-  );
+  const resolvedMediaEpisodes: number | null = isMovie
+    ? 1
+    : (typeof media.episodes === "number" && media.episodes > 0 ? media.episodes : null) ||
+      (aniZipEpisodeCount && nextAiringReleasedCount
+        ? Math.max(aniZipEpisodeCount, nextAiringReleasedCount)
+        : aniZipEpisodeCount || nextAiringReleasedCount) ||
+      (anime.episodes?.sub && anime.episodes.sub > 0 ? anime.episodes.sub : null) ||
+      null;
 
   anime.episodes = { sub: resolvedMediaEpisodes, dub: null };
 
-  // Build franchise nodes + seasons
-  let franchiseNodes = getFastFranchiseNodes(numId, media);
+  // Build franchise nodes + seasons (preserving idMal from AniList & AniZip onto curated nodes)
+  let franchiseNodes = getFastFranchiseNodes(numId, media, aniZip);
   const EXCLUDED = new Set([6922, 19165, 12565]);
   franchiseNodes = franchiseNodes.filter(n => !EXCLUDED.has(Number(n.id)));
   if (!franchiseNodes.length) {
     const n = toNode(media);
     if (n) {
-      if (resolvedMediaEpisodes) n.episodes = resolvedMediaEpisodes;
+      if (resolvedMediaEpisodes) {
+        n.episodes = resolvedMediaEpisodes;
+        n.totalEpisodes = resolvedMediaEpisodes;
+      }
       franchiseNodes = [n];
     }
   } else {
-    const currentMediaNode = franchiseNodes.find(n => Number(n.id) === numId || String(n.id) === String(numId));
-    if (currentMediaNode && (!currentMediaNode.episodes || currentMediaNode.episodes <= 1) && !isMovie) {
+    const currentMediaNode = franchiseNodes.find(
+      n => Number(n.id) === numId || String(n.id) === String(numId) || Number(n.anilistId) === numId
+    );
+    if (currentMediaNode && !isMovie && resolvedMediaEpisodes && (!currentMediaNode.episodes || currentMediaNode.episodes <= 1)) {
       currentMediaNode.episodes = resolvedMediaEpisodes;
       currentMediaNode.totalEpisodes = resolvedMediaEpisodes;
     }
@@ -1060,8 +1094,8 @@ export async function getAnimeDetails(
     const sIsSpecial =
       (s.seasonLabel || "").toLowerCase().startsWith("special") ||
       (s.seasonLabel || "").toLowerCase().startsWith("ova") ||
-      (s as any).format === "SPECIAL" ||
-      (s as any).format === "OVA" ||
+      s.format === "SPECIAL" ||
+      s.format === "OVA" ||
       SPECIAL_ANIME_REGEX.test(s.name);
     const isCurrentSeason = String(s.id) === String(numId);
     const tid = (sIsMovie || sIsSpecial) ? null : (s.tmdbId || tmdbId || null);
@@ -1069,23 +1103,9 @@ export async function getAnimeDetails(
     let sNum: number | null = (sIsMovie || sIsSpecial) ? null : (s.tmdbSeasonNumber ?? null);
     let offset = (sIsMovie || sIsSpecial) ? 0 : (s.episodeOffset || 0);
 
-    if (isCurrentSeason && !sIsMovie && !sIsSpecial && aniZip?.episodes) {
-      const startKey = String(1 + aniZipStartOffset);
-      const epStart = aniZip.episodes[startKey] || aniZip.episodes["1"];
-      if (epStart) {
-        const parsedTitleSeason = parseSeasonNumberFromTitle(s.name);
-        if (epStart.seasonNumber !== undefined && sNum === null) {
-          // Never let AniZip's default seasonNumber=1 overwrite an explicit Season 2+ title
-          if (parsedTitleSeason && parsedTitleSeason > 1 && Number(epStart.seasonNumber) === 1) {
-            sNum = parsedTitleSeason;
-          } else {
-            sNum = epStart.seasonNumber;
-          }
-        }
-        if (epStart.episodeNumber !== undefined && offset === 0) offset = Math.max(epStart.episodeNumber - 1, 0);
-        else if (aniZipStartOffset > 0 && offset === 0) offset = aniZipStartOffset;
-      }
-    }
+    // Never blindly trust AniZip's TVDB seasonNumber as a TMDB season number!
+    // Only use explicit curated mappings or explicit title season numbers here;
+    // `anime-episodes-resolver.ts` performs exact TMDB air-date alignment when resolving episodes.
     if (!sIsMovie && !sIsSpecial && sNum === null) {
       const parsed = parseSeasonNumberFromTitle(s.name);
       if (parsed) {
@@ -1103,7 +1123,14 @@ export async function getAnimeDetails(
     }
     if (tid && sNum !== null && !sIsMovie && !sIsSpecial) tmdbSeasonMap[s.id] = sNum;
 
-    return { ...s, tmdbId: tid, tmdbSeasonNumber: sNum, episodeOffset: offset, coverImage: s.coverImage || anime.poster, bannerImage: s.bannerImage || anime.bannerImage };
+    return {
+      ...s,
+      tmdbId: tid,
+      tmdbSeasonNumber: sNum,
+      episodeOffset: offset,
+      coverImage: s.coverImage || anime.poster,
+      bannerImage: s.bannerImage || anime.bannerImage,
+    };
   });
 
   // Fetch TMDB logo + backdrop (+ English title if AniList/AniZip lacked one) in parallel
@@ -1121,10 +1148,18 @@ export async function getAnimeDetails(
       );
       const logos = (imgRes as any)?.logos || [];
       if (logos.length) {
-        const logo = logos.find((l: any) => l.iso_639_1 === "en" && l.file_path)
-          || logos.find((l: any) => !l.iso_639_1 && l.file_path)
-          || logos[0];
-        if (logo?.file_path) anime.logoUrl = `https://image.tmdb.org/t/p/w500${logo.file_path}`;
+        const pickTier = (pred: (l: any) => boolean) =>
+          logos.find((l: any) => pred(l) && l.file_path && !String(l.file_path).toLowerCase().endsWith(".svg")) ||
+          logos.find((l: any) => pred(l) && l.file_path);
+        const logo =
+          pickTier((l) => l.iso_639_1 === "en") ||
+          pickTier((l) => !l.iso_639_1) ||
+          pickTier((l) => l.iso_639_1 === "ja") ||
+          pickTier(() => true);
+        if (logo?.file_path) {
+          const safePath = String(logo.file_path).replace(/\.svg$/i, ".png");
+          anime.logoUrl = `https://image.tmdb.org/t/p/w500${safePath}`;
+        }
       }
       if ((showData as any)?.backdrop_path && !anime.bannerImage) {
         anime.backdrop = `https://image.tmdb.org/t/p/original${(showData as any).backdrop_path}`;
@@ -1158,13 +1193,27 @@ export async function getAnimeDetails(
 
   const activeSeason = mappedSeasons.find(s => String(s.id) === String(numId)) || mappedSeasons[0];
   const activeSeasonId = activeSeason ? String(activeSeason.id) : String(numId);
+  const resolvedTotalEpisodes: number | null = isMovie
+    ? 1
+    : activeSeason?.totalEpisodes ?? anime.episodes?.sub ?? null;
 
   if (skipEpisodes) {
-    return store({ anime, episodes: [], totalEpisodes: activeSeason?.totalEpisodes || anime.episodes?.sub || 12, seasons: mappedSeasons, openedSeasonId: activeSeasonId, franchiseNodes, tmdbId, tmdbSeasonMap: Object.keys(tmdbSeasonMap).length ? tmdbSeasonMap : undefined });
+    return store({
+      anime,
+      episodes: [],
+      totalEpisodes: resolvedTotalEpisodes,
+      seasons: mappedSeasons,
+      openedSeasonId: activeSeasonId,
+      franchiseNodes,
+      tmdbId,
+      tmdbSeason: activeSeason?.tmdbSeasonNumber ?? null,
+      episodeOffset: activeSeason?.episodeOffset ?? 0,
+      tmdbSeasonMap: Object.keys(tmdbSeasonMap).length ? tmdbSeasonMap : undefined,
+    });
   }
 
   // Fetch episodes for active season
-  const cap = activeSeason?.totalEpisodes || anime.episodes?.sub || 12;
+  const cap = resolvedTotalEpisodes ?? 0;
   let eps: EpisodeDetail[] = [];
 
   try {
@@ -1174,7 +1223,7 @@ export async function getAnimeDetails(
 
   if (!eps.length) {
     try {
-      const kEps = await fetchEpisodesFromKitsu(anime.name, cap);
+      const kEps = await fetchEpisodesFromKitsu(anime.name, cap || epLimit);
       if (kEps?.length) {
         eps = kEps.map((k: any) => ({
           episodeId: `${activeSeasonId}-${k.episodeNum}`,
@@ -1194,12 +1243,36 @@ export async function getAnimeDetails(
   if (!eps.length) {
     const count = isMovie ? 1 : Math.max(cap || 12, 1);
     for (let i = 1; i <= count; i++) {
-      eps.push({ episodeId: `${activeSeasonId}-${i}`, episodeNum: i, title: isMovie ? (activeSeason?.name || anime.name || "Complete Movie") : `Episode ${i}`, description: isMovie ? anime.description || null : null, thumbnail: isMovie ? anime.poster || null : null, malUrl: null, releasedDate: null, isFiller: false, isRecap: false, seasonNum: 1, seasonId: activeSeasonId, seasonName: activeSeason?.name || anime.name });
+      eps.push({
+        episodeId: `${activeSeasonId}-${i}`,
+        episodeNum: i,
+        title: isMovie ? (activeSeason?.name || anime.name || "Complete Movie") : `Episode ${i}`,
+        description: isMovie ? anime.description || null : null,
+        thumbnail: isMovie ? anime.poster || null : null,
+        malUrl: null,
+        releasedDate: null,
+        isFiller: false,
+        isRecap: false,
+        seasonNum: 1,
+        seasonId: activeSeasonId,
+        seasonName: activeSeason?.name || anime.name,
+      });
     }
   }
 
-  // Enrich with AniList airingSchedule & streamingEpisodes backup
+  // Enrich with AniList airingSchedule & streamingEpisodes backup (strict regex episode match — never positional!)
   if (anime.airingSchedule || anime.streamingEpisodes) {
+    const streamByEp = new Map<number, { title?: string | null; thumbnail?: string | null }>();
+    for (const s of anime.streamingEpisodes || []) {
+      const m = (s?.title || "").match(/\b(?:episode|ep\.?)\s*(\d+)\b/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > 0 && !streamByEp.has(n)) {
+          streamByEp.set(n, s);
+        }
+      }
+    }
+
     eps = eps.map(ep => {
       let releasedDate = ep.releasedDate;
       if (!releasedDate && anime.airingSchedule?.[ep.episodeNum]) {
@@ -1207,26 +1280,32 @@ export async function getAnimeDetails(
       }
       let title = ep.title;
       let thumbnail = ep.thumbnail;
-      if (anime.streamingEpisodes && anime.streamingEpisodes.length > 0) {
-        const streamEp = anime.streamingEpisodes.find((s: any) => {
-          const m = (s.title || "").match(/\b(?:episode|ep\.?)\s*(\d+)\b/i);
-          return m && parseInt(m[1], 10) === ep.episodeNum;
-        }) || anime.streamingEpisodes[ep.episodeNum - 1];
-        if (streamEp) {
-          if ((!title || title === `Episode ${ep.episodeNum}`) && streamEp.title) {
-            const cleanedTitle = streamEp.title.replace(/^episode\s*\d+\s*[-:–—]\s*/i, "").trim();
-            if (cleanedTitle) title = cleanedTitle;
-          }
-          if (!thumbnail && streamEp.thumbnail) {
-            thumbnail = streamEp.thumbnail;
-          }
+      const streamEp = streamByEp.get(ep.episodeNum);
+      if (streamEp) {
+        if ((!title || title === `Episode ${ep.episodeNum}`) && streamEp.title) {
+          const cleanedTitle = streamEp.title.replace(/^episode\s*\d+\s*[-:–—]\s*/i, "").trim();
+          if (cleanedTitle) title = cleanedTitle;
+        }
+        if (!thumbnail && streamEp.thumbnail) {
+          thumbnail = streamEp.thumbnail;
         }
       }
       return { ...ep, title, thumbnail, releasedDate };
     });
   }
 
-  return store({ anime, episodes: eps, totalEpisodes: activeSeason?.totalEpisodes || eps.length, seasons: mappedSeasons, openedSeasonId: activeSeasonId, franchiseNodes, tmdbId, tmdbSeasonMap: Object.keys(tmdbSeasonMap).length ? tmdbSeasonMap : undefined });
+  return store({
+    anime,
+    episodes: eps,
+    totalEpisodes: resolvedTotalEpisodes ?? eps.length,
+    seasons: mappedSeasons,
+    openedSeasonId: activeSeasonId,
+    franchiseNodes,
+    tmdbId,
+    tmdbSeason: activeSeason?.tmdbSeasonNumber ?? null,
+    episodeOffset: activeSeason?.episodeOffset ?? 0,
+    tmdbSeasonMap: Object.keys(tmdbSeasonMap).length ? tmdbSeasonMap : undefined,
+  });
   })();
 
   inFlightDetails.set(cacheKey, detailsPromise);
@@ -1244,7 +1323,7 @@ const ANIZIP_CACHE = new Map<string, { data: any; timestamp: number }>();
 const IN_FLIGHT_ANIZIP = new Map<string, Promise<any | null>>();
 const ANIZIP_TTL = 6 * 60 * 60 * 1000; // 6 hours
 
-async function getRawAniZipData(param: string): Promise<any | null> {
+export async function getRawAniZipData(param: string): Promise<any | null> {
   const cached = ANIZIP_CACHE.get(param);
   if (cached && Date.now() - cached.timestamp < ANIZIP_TTL) {
     return cached.data;
@@ -1252,9 +1331,27 @@ async function getRawAniZipData(param: string): Promise<any | null> {
   const existing = IN_FLIGHT_ANIZIP.get(param);
   if (existing) return existing;
 
+  const url = `https://api.ani.zip/mappings?${param}`;
   const p = (async () => {
     try {
-      const res = await fetch(`https://api.ani.zip/mappings?${param}`, {
+      const edgeCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+      const edgeCache = edgeCaches?.default ?? null;
+      const cacheKey = edgeCache ? new Request(url, { method: "GET" }) : null;
+
+      if (edgeCache && cacheKey) {
+        try {
+          const hit = await edgeCache.match(cacheKey);
+          if (hit) {
+            const hitJson = await hit.json();
+            if (hitJson) {
+              ANIZIP_CACHE.set(param, { data: hitJson, timestamp: Date.now() });
+              return hitJson;
+            }
+          }
+        } catch {}
+      }
+
+      const res = await fetch(url, {
         signal: AbortSignal.timeout(2500),
         headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
         next: { revalidate: 86400 } as any,
@@ -1267,6 +1364,19 @@ async function getRawAniZipData(param: string): Promise<any | null> {
           if (first !== undefined) ANIZIP_CACHE.delete(first);
         }
         ANIZIP_CACHE.set(param, { data: json, timestamp: Date.now() });
+        if (edgeCache && cacheKey) {
+          try {
+            await edgeCache.put(
+              cacheKey,
+              new Response(JSON.stringify(json), {
+                headers: {
+                  "Content-Type": "application/json",
+                  "Cache-Control": "public, max-age=21600",
+                },
+              })
+            );
+          } catch {}
+        }
       }
       return json;
     } catch {
@@ -1282,7 +1392,7 @@ async function getRawAniZipData(param: string): Promise<any | null> {
 
 export async function fetchEpisodesFromAniZip(
   anilistId: string,
-  seasonCap: number,
+  seasonCap: number | null,
   idMal?: number | string | null,
   startDateIso?: string | null
 ): Promise<EpisodeDetail[] | null> {
@@ -1309,7 +1419,7 @@ export async function fetchEpisodesFromAniZip(
     if (!json?.episodes) return null;
 
     const isMovie = (json.mappings?.type || "").toUpperCase() === "MOVIE";
-    const maxEp = isMovie ? 1 : (seasonCap && seasonCap > 1 && seasonCap !== 1500 ? seasonCap : 5000);
+    const maxEp = isMovie ? 1 : (seasonCap && seasonCap > 1 ? seasonCap : 5000);
     const eps: EpisodeDetail[] = [];
 
     for (const key of Object.keys(json.episodes)) {
@@ -1318,12 +1428,15 @@ export async function fetchEpisodesFromAniZip(
       const num = rawNum - azOffset;
       if (num < 1 || num > maxEp) continue;
       const ep = json.episodes[key];
+      const rawImage = typeof ep.image === "string" ? ep.image : null;
+      const safeImage =
+        rawImage && !/\/(cover|banner)\/|\/bx\d+[-]/i.test(rawImage) ? rawImage : null;
       eps.push({
         episodeId: `${anilistId}-${num}`,
         episodeNum: num,
         title: ep.title?.en || ep.title?.["x-jat"] || ep.title?.ja || `Episode ${num}`,
         description: ep.overview || ep.summary || null,
-        thumbnail: ep.image && !ep.image.includes("/cover/") ? ep.image : null,
+        thumbnail: safeImage,
         releasedDate: ep.airDate || ep.airdate || null,
         isFiller: false, isRecap: false,
         malUrl: ep.malId ? `https://myanimelist.net/anime/${ep.malId}/episode/${rawNum}` : null,
@@ -1405,6 +1518,14 @@ const AFL_SLUG_MAP: Record<string, string> = {
   "black-clover": "black-clover",
 };
 
+export function isKnownAflSlug(animeName: string): boolean {
+  let slug = (animeName || "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  slug = slug.replace(/shippuuden/g, "shippuden");
+  return Boolean(slug && AFL_SLUG_MAP[slug]);
+}
+
 export async function fetchFillerLookupFromAnimeFillerList(animeName: string, totalEpisodes?: number): Promise<FillerLookup | null> {
   let slug = (animeName || "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -1419,15 +1540,14 @@ export async function fetchFillerLookupFromAnimeFillerList(animeName: string, to
   const cached = AFL_CACHE.get(canonical);
   if (cached && cached.expires > Date.now()) return cached.result;
 
-  // Short seasonal anime (<= 26 eps) that aren't known long-running franchises don't have filler lists on AFL.
-  // Skipping them avoids a slow 1-5s external HTML scrape on every episode load.
-  if (!AFL_SLUG_MAP[slug] && typeof totalEpisodes === "number" && totalEpisodes > 0 && totalEpisodes <= 26) {
+  // Only query AFL for known long-running franchises OR anime with >26 episodes
+  if (!AFL_SLUG_MAP[slug] && (typeof totalEpisodes !== "number" || totalEpisodes <= 26)) {
     return null;
   }
 
   try {
     const res = await fetch(`${FILLER_BASE}/${canonical}`, {
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(1200),
       headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT },
       next: { revalidate: 86400 } as any,
     });
@@ -1459,18 +1579,6 @@ export async function fetchFillerLookupFromAnimeFillerList(animeName: string, to
   }
 }
 
-export async function fetchEpisodeThumbnail(malUrl: string): Promise<string | null> {
-  try {
-    const res = await fetch(malUrl, { signal: AbortSignal.timeout(4000), headers: { "User-Agent": DEFAULT_FETCH_USER_AGENT } });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const m = html.match(/https?:\/\/img\d\.ak\.crunchyroll\.com\/[^"'\s]+\.(?:jpg|jpeg|png|webp)/i)
-      || html.match(/data-src="([^"]+)"[^>]*width="800"/i)
-      || html.match(/<meta\s+property="og:image"\s+content="([^"]+)"/i);
-    return m ? (m[1] || m[0]) : null;
-  } catch { return null; }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 10. ROUTE HANDLER HELPER
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1485,7 +1593,21 @@ export async function fetchAnimeApi(endpoint: string, isDetail = false): Promise
     const id = path.replace("/series/", "").split("?")[0];
     const result = await getAnimeDetails(id);
     if (!result) throw new Error("Anime not found");
-    return { success: true, data: { ...result.anime, episodes: result.episodes, totalEpisodes: result.totalEpisodes, seasons: result.seasons, openedSeasonId: result.openedSeasonId, franchiseNodes: result.franchiseNodes, tmdbId: result.tmdbId, tmdbSeasonMap: result.tmdbSeasonMap } };
+    return {
+      success: true,
+      data: {
+        ...result.anime,
+        episodes: result.episodes,
+        totalEpisodes: result.totalEpisodes,
+        seasons: result.seasons,
+        openedSeasonId: result.openedSeasonId,
+        franchiseNodes: result.franchiseNodes,
+        tmdbId: result.tmdbId,
+        tmdbSeason: result.tmdbSeason ?? null,
+        episodeOffset: result.episodeOffset ?? 0,
+        tmdbSeasonMap: result.tmdbSeasonMap,
+      },
+    };
   }
 
   if (path.includes("/search") || params.has("keyword") || params.has("q")) {

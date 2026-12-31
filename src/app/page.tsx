@@ -1162,10 +1162,23 @@ export default function Home() {
               fetch(`/api/tmdb/logo?id=${effectiveId}&type=${isAnime ? "anime" : isMovie ? "movie" : "tv"}&title=${encodeURIComponent(hTitle)}`)
                 .then((r) => (r.ok ? r.json() : null))
                 .then((d) => {
-                  if (d?.logoUrl) {
-                    try { sessionStorage.setItem(`logo_v7_${cacheKey}`, d.logoUrl); } catch {}
+                  const rawLogo = typeof d?.logoUrl === "string" ? d.logoUrl.trim() : "";
+                  const validLogo =
+                    rawLogo &&
+                    rawLogo !== "null" &&
+                    rawLogo !== "__NONE__" &&
+                    (rawLogo.startsWith("http") || rawLogo.startsWith("/"))
+                      ? rawLogo
+                      : null;
+                  if (validLogo) {
+                    try { sessionStorage.setItem(`logo_v7_${cacheKey}`, validLogo); } catch {}
                     const img = new Image();
-                    img.src = d.logoUrl;
+                    img.onerror = () => {
+                      try { sessionStorage.setItem(`logo_v7_${cacheKey}`, "null"); } catch {}
+                    };
+                    img.src = validLogo;
+                  } else if (d && typeof d === "object") {
+                    try { sessionStorage.setItem(`logo_v7_${cacheKey}`, "null"); } catch {}
                   }
                   if (d?.backdropUrl || d?.posterUrl) {
                     try {
@@ -1314,16 +1327,34 @@ export default function Home() {
       const title = item.title || item.name || "";
       const anilistId = (item as any)?.anilistId;
       const isAnime = item.media_type === "anime" || !!anilistId || isTmdbAnime(item);
-      const isMovie = item.media_type === "movie" || (!isAnime && item.media_type !== "tv");
+      const isTv = item.media_type === "tv" || (!isAnime && !!item.first_air_date && !item.release_date);
+      const isMovie = item.media_type === "movie" || (!isAnime && !isTv);
       const effectiveId = (item as any)?.tmdbId || item.id;
       const mediaType = isAnime ? "anime" : isMovie ? "movie" : "tv";
       const cacheKey = `${effectiveId || item.id}-${title}`;
 
       const cached = typeof window !== "undefined" ? sessionStorage.getItem(`logo_v7_${cacheKey}`) : null;
-      if (cached) {
+      const isValidCachedLogo =
+        !!cached &&
+        cached !== "null" &&
+        cached !== "__NONE__" &&
+        (cached.startsWith("http") || cached.startsWith("/"));
+      if (isValidCachedLogo) {
+        const normalizedCached =
+          cached.includes("image.tmdb.org/t/p/") &&
+          !cached.includes("/t/p/original/") &&
+          /\.svg(\?.*)?$/i.test(cached)
+            ? cached.replace(/\.svg(\?.*)?$/i, ".png$1")
+            : cached;
+        if (normalizedCached !== cached) {
+          try { sessionStorage.setItem(`logo_v7_${cacheKey}`, normalizedCached); } catch {}
+        }
         const logoImg = new Image();
         if (priority === "high") logoImg.fetchPriority = "high";
-        logoImg.src = cached;
+        logoImg.onerror = () => {
+          try { sessionStorage.setItem(`logo_v7_${cacheKey}`, "null"); } catch {}
+        };
+        logoImg.src = normalizedCached;
       }
 
       const cachedArt = typeof window !== "undefined" ? sessionStorage.getItem(`artwork_v1_${cacheKey}`) : null;
@@ -1344,10 +1375,23 @@ export default function Home() {
         })
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
-            if (data?.logoUrl) {
-              try { sessionStorage.setItem(`logo_v7_${cacheKey}`, data.logoUrl); } catch {}
+            const rawLogo = typeof data?.logoUrl === "string" ? data.logoUrl.trim() : "";
+            const validLogo =
+              rawLogo &&
+              rawLogo !== "null" &&
+              rawLogo !== "__NONE__" &&
+              (rawLogo.startsWith("http") || rawLogo.startsWith("/"))
+                ? rawLogo
+                : null;
+            if (validLogo) {
+              try { sessionStorage.setItem(`logo_v7_${cacheKey}`, validLogo); } catch {}
               const logoImg = new Image();
-              logoImg.src = data.logoUrl;
+              logoImg.onerror = () => {
+                try { sessionStorage.setItem(`logo_v7_${cacheKey}`, "null"); } catch {}
+              };
+              logoImg.src = validLogo;
+            } else if (data && typeof data === "object") {
+              try { sessionStorage.setItem(`logo_v7_${cacheKey}`, "null"); } catch {}
             }
             if (data?.backdropUrl) {
               try {

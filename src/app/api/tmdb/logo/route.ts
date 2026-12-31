@@ -66,6 +66,13 @@ export async function GET(request: NextRequest) {
   try {
     let tmdbId: string | null = id && !isNaN(Number(id)) && Number(id) > 0 ? id : null;
 
+    // Helper to build a valid TMDB w500 logo URL (TMDB CDN returns 404 for .svg under w500,
+    // so .svg paths must be converted to .png for TMDB server-side rasterization).
+    const formatTmdbLogoUrl = (filePath: string): string => {
+      const normalized = filePath.trim().startsWith("/") ? filePath.trim() : `/${filePath.trim()}`;
+      return `https://image.tmdb.org/t/p/w500${normalized.replace(/\.svg$/i, ".png")}`;
+    };
+
     // Helper to fetch logos for a given type & ID
     const fetchLogosForId = async (targetType: "movie" | "tv", targetId: string) => {
       try {
@@ -73,19 +80,28 @@ export async function GET(request: NextRequest) {
           include_image_language: "en,null,ja,es,fr,de,it,pt,ru,ko,zh",
         })) as any;
         if (res && Array.isArray(res.logos) && res.logos.length > 0) {
-          const englishLogo = res.logos.find(
-            (l: any) => l.iso_639_1 === "en" && l.file_path
+          const validLogos = res.logos.filter(
+            (l: any) => typeof l?.file_path === "string" && l.file_path.trim().length > 0
           );
-          const nullLangLogo = res.logos.find(
-            (l: any) => (!l.iso_639_1 || l.iso_639_1 === "null") && l.file_path
-          );
-          const jaLogo = res.logos.find(
-            (l: any) => l.iso_639_1 === "ja" && l.file_path
-          );
-          const chosen = englishLogo || nullLangLogo || jaLogo || res.logos[0];
+          if (validLogos.length === 0) return null;
+
+          const isRaster = (l: any) => !/\.svg$/i.test(l.file_path.trim());
+          const pickFromTier = (predicate: (l: any) => boolean) => {
+            const tier = validLogos.filter(predicate);
+            if (tier.length === 0) return null;
+            return tier.find(isRaster) || tier[0];
+          };
+
+          const chosen =
+            pickFromTier((l: any) => l.iso_639_1 === "en") ||
+            pickFromTier((l: any) => !l.iso_639_1 || l.iso_639_1 === "null") ||
+            pickFromTier((l: any) => l.iso_639_1 === "ja") ||
+            validLogos.find(isRaster) ||
+            validLogos[0];
+
           if (chosen?.file_path) {
             return {
-              logoUrl: `https://image.tmdb.org/t/p/w500${chosen.file_path}`,
+              logoUrl: formatTmdbLogoUrl(chosen.file_path),
               aspectRatio: chosen.aspect_ratio || 1,
               width: chosen.width,
               height: chosen.height,

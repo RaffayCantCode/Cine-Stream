@@ -6,6 +6,12 @@ import { Film, Sparkles, ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SeasonInfo } from "@/lib/anime-fetch";
 import { preloadAnimePageData } from "@/lib/anime-cache";
+import {
+  getSafeAnimeTitle,
+  classifyAnimeEntry,
+  sortFranchiseEntries,
+  assignSeasonBadges,
+} from "@/lib/anime-season-classifier";
 
 export interface FranchiseNodeItem {
   id: string | number;
@@ -36,16 +42,8 @@ interface AnimeSeasonSelectorProps {
   onSelectSeason?: (season: SeasonInfo | FranchiseNodeItem) => void;
 }
 
-const SPECIAL_REGEX = /\b(ova|oav|special|specials|chibi|petit|spin-?off|picture\s+drama|audio\s+drama|recap|summary|digest|omake|bonus|blooper|interlude|side\s+story|lost\s+girls|no\s+regrets|ilse|slime\s+diaries|tensura\s+nikki|coleus\s+no\s+yume|marumaru\s+no\s+mahou|titan\s+junior\s+high|junior\s+high|chuugakkou|chūgakkou|preview|pv|tokubetsu|collab|crossover)\b/i;
-const MOVIE_REGEX = /\b(movie|the\s+movie|film|theatrical|gekijouban|scarlet\s+bond|mugen\s+train|jujutsu\s+kaisen\s+0|two\s+heroes|heroes\s+rising|world\s+heroes|you'?re\s+next)\b/i;
-
-function getSafeTitle(val: any): string {
-  if (!val) return "";
-  if (typeof val === "string") return val;
-  if (typeof val === "object") {
-    return val.english || val.romaji || val.native || val.name || val.title || "";
-  }
-  return String(val);
+function getSafeTitle(val: unknown): string {
+  return getSafeAnimeTitle(val);
 }
 
 export function AnimeSeasonSelector({
@@ -134,57 +132,14 @@ export function AnimeSeasonSelector({
     const rawSeasons: FranchiseNodeItem[] = [];
 
     for (const item of combined) {
-      const title = getSafeTitle(item.title).trim();
-      const fmt = (item.format || "").toUpperCase();
-      const label = (item.seasonLabel || "").toLowerCase();
-      const eps = item.totalEpisodes || item.episodes || 0;
-      const duration = item.duration || 0;
-
-      const cleanCurr = String(currentAnimeId || "").trim().toLowerCase();
-      const itemId = String(item.id || "").trim().toLowerCase();
-      const itemAnilistId = String(item.anilistId || "").trim().toLowerCase();
-      const isCurrentActive =
-        itemId === cleanCurr ||
-        (itemAnilistId && itemAnilistId === cleanCurr) ||
-        (item.idMal && String(item.idMal).toLowerCase() === cleanCurr);
-      const hasExplicitSeason = /\b(season\s*\d+|\d+(?:st|nd|rd|th)\s+season|final\s+season|\d+(?:st|nd|rd|th)\s+stage|part\s*\d+|cour\s*\d+)\b/i.test(title);
-      const isChibiOrMini = (duration > 0 && duration <= 15);
-      const isCuratedMain = Boolean((item as any).curated && ((item as any).tmdbSeasonNumber || item.matchingSeason?.tmdbSeasonNumber));
-
-      // 1. Specials (OVAs, Chibis, side stories, short ONAs, recaps, mini-series, collabs)
-      const isSpecialFmt = fmt === "OVA" || fmt === "SPECIAL" || fmt === "TV_SHORT";
-      const isSpecialLabel = label.startsWith("ova") || label.startsWith("special");
-      const isSpecialTitle = SPECIAL_REGEX.test(title);
-      const isShortOna = fmt === "ONA" && ((duration > 0 && duration <= 15) || (!hasExplicitSeason && !isCuratedMain && eps > 0 && eps <= 2 && (duration === 0 || duration <= 25)));
-      const isShortSpecial = eps > 0 && eps <= 2 && duration > 0 && duration <= 25 && fmt !== "MOVIE" && !hasExplicitSeason && !isCuratedMain;
-      const isCollabTitle = /\b(collab|crossover|\bx\b)\b/i.test(title) && !/hunter\s*x\s*hunter|spy\s*x\s*family|high\s*school\s*dxd|kiss\s*x\s*sis/i.test(title);
-
-      // A clearly-labelled spin-off/OVA/special stays a special even when it is a
-      // 12-episode TV production (e.g. "Attack on Titan: Junior High"). Only an
-      // explicit "Season N" in the title can promote it back to the main run.
-      const isClassedSpecial = !hasExplicitSeason && !isCuratedMain && (
-        isSpecialFmt || isSpecialLabel || isSpecialTitle || isShortOna || isShortSpecial || isCollabTitle || isChibiOrMini
-      );
-
-      if (isClassedSpecial) {
+      const kind = classifyAnimeEntry(item);
+      if (kind === "special" || kind === "ova") {
         specialsList.push(item);
-        continue;
-      }
-
-      // 2. Movies (Never classify a TV series as a movie unless explicitly labeled)
-      const isExplicitMovieTitle = /\b(the\s+movie|movie\s+\d+|gekijouban)\b/i.test(title);
-      if (
-        fmt === "MOVIE" ||
-        label.startsWith("movie") ||
-        (fmt !== "TV" && (MOVIE_REGEX.test(title) || isExplicitMovieTitle)) ||
-        (isExplicitMovieTitle && (!eps || eps <= 2))
-      ) {
+      } else if (kind === "movie") {
         moviesList.push(item);
-        continue;
+      } else {
+        rawSeasons.push(item);
       }
-
-      // 3. Main Series Seasons
-      rawSeasons.push(item);
     }
 
     // Helper to check if a node corresponds to the currently opened anime/season
@@ -216,185 +171,28 @@ export function AnimeSeasonSelector({
       return true;
     });
 
-    // Sort seasons chronologically, respecting curated/TMDB seasons and natural order
-    validSeasons.sort((a, b) => {
-      // 1. Explicit TMDB season numbers take priority if same tmdbId
-      const tmdbIdA = a.matchingSeason?.tmdbId || (a as any).tmdbId || null;
-      const tmdbIdB = b.matchingSeason?.tmdbId || (b as any).tmdbId || null;
-      const tmdbA = a.matchingSeason?.tmdbSeasonNumber || (a as any).tmdbSeasonNumber || null;
-      const tmdbB = b.matchingSeason?.tmdbSeasonNumber || (b as any).tmdbSeasonNumber || null;
-      if (tmdbA && tmdbB && tmdbIdA && tmdbIdB && String(tmdbIdA) === String(tmdbIdB)) {
-        if (tmdbA !== tmdbB) return tmdbA - tmdbB;
-        const offA = (a as any).episodeOffset || 0;
-        const offB = (b as any).episodeOffset || 0;
-        if (offA !== offB) return offA - offB;
-      }
+    const sourceIndexMap = new Map<string, number>();
+    sourceNodes.forEach((x, idx) => sourceIndexMap.set(String(x.id), idx));
 
-      // 2. Year comparison
-      const yA = a.seasonYear || 9999;
-      const yB = b.seasonYear || 9999;
-      if (yA !== yB) return yA - yB;
-
-      // 3. Airing season (WINTER < SPRING < SUMMER < FALL)
-      const seasonOrder = ["WINTER", "SPRING", "SUMMER", "FALL"];
-      const sA = a.season ? seasonOrder.indexOf(a.season.toUpperCase()) : -1;
-      const sB = b.season ? seasonOrder.indexOf(b.season.toUpperCase()) : -1;
-      if (sA !== -1 && sB !== -1 && sA !== sB) {
-        return sA - sB;
-      }
-
-      // 4. Check explicit season numbers in title
-      const titleA = getSafeTitle(a.title).toLowerCase();
-      const titleB = getSafeTitle(b.title).toLowerCase();
-      const numA = titleA.match(/season\s*(\d+)/i) || titleA.match(/(\d+)(?:st|nd|rd|th)\s+season/i);
-      const numB = titleB.match(/season\s*(\d+)/i) || titleB.match(/(\d+)(?:st|nd|rd|th)\s+season/i);
-      if (numA && numB) {
-        const diff = parseInt(numA[1], 10) - parseInt(numB[1], 10);
-        if (diff !== 0) return diff;
-      }
-
-      // 5. Check explicit part numbers in title
-      const partA = titleA.match(/(?:part|cour)\s*(\d+)/i);
-      const partB = titleB.match(/(?:part|cour)\s*(\d+)/i);
-      if (partA && partB) {
-        const diff = parseInt(partA[1], 10) - parseInt(partB[1], 10);
-        if (diff !== 0) return diff;
-      }
-
-      // 6. Source order preservation
-      const idxA = sourceNodes.findIndex(x => String(x.id) === String(a.id));
-      const idxB = sourceNodes.findIndex(x => String(x.id) === String(b.id));
-      return idxA - idxB;
-    });
-
-    // Label seasons with clean TV-style badges: S1, S2, S3, S3 P2, S4, S4 P2...
-    let seasonCounter = 0;
-    let lastMainSeasonNum = 0;
-    let lastSeasonYear: number | null = null;
-    const usedLabels = new Set<string>();
-
-    const finalSeasons: FranchiseNodeItem[] = validSeasons.map((item) => {
-      const title = getSafeTitle(item.title).toLowerCase();
-      const explicitSeason = title.match(/season\s*(\d+)/i) || title.match(/(\d+)(?:st|nd|rd|th)\s+season/i);
-      const explicitPart = title.match(/(?:part|cour)\s*(\d+)/i);
-      const partNum = explicitPart ? parseInt(explicitPart[1], 10) : null;
-      const isFinalSeason = /\b(final\s+season|the\s+final)\b/i.test(title);
-      const itemOffset = (item as any).episodeOffset ?? item.matchingSeason?.episodeOffset ?? 0;
-
-      // Curated / TMDB season number takes precedence ONLY when it doesn't contradict
-      // an explicit "Season 2+" in the title or collide as a merged TMDB Season 1 on a later sequel.
-      const rawTmdbSeasonNum: number | null =
-        item.matchingSeason?.tmdbSeasonNumber || (item as any).tmdbSeasonNumber || null;
-      const explicitSeasonNum = explicitSeason ? parseInt(explicitSeason[1], 10) : null;
-
-      let sNum: number | null = rawTmdbSeasonNum;
-      let forcePart: number | null = null;
-
-      if (explicitSeasonNum && (!sNum || (sNum === 1 && explicitSeasonNum > 1))) {
-        sNum = explicitSeasonNum;
-      }
-
-      // If TMDB merged a subsequent season into Season 1 (tmdbSeasonNumber=1) without an episodeOffset or Part/Cour marker,
-      // don't let it overwrite S1 — treat it as the next sequential season instead.
-      if (
-        sNum !== null &&
-        sNum === lastMainSeasonNum &&
-        !partNum &&
-        itemOffset <= 0 &&
-        !isFinalSeason &&
-        usedLabels.has(`S${sNum}`)
-      ) {
-        sNum = null;
-      }
-
-      if (!sNum) {
-        if (explicitSeasonNum) {
-          sNum = explicitSeasonNum;
-          if (partNum && partNum > 1) {
-            forcePart = partNum;
-          }
-        } else if (isFinalSeason) {
-          // Attack on Titan Final Season: if Part 2/3, stay on season 4 (or lastMainSeasonNum)!
-          if (partNum && partNum > 1 && lastMainSeasonNum > 0) {
-            sNum = lastMainSeasonNum;
-            forcePart = partNum;
-          } else {
-            sNum = Math.max(lastMainSeasonNum + 1, 4);
-          }
-        } else if (partNum && (partNum === 2 || partNum === 3) && lastMainSeasonNum > 0 && !title.includes("jojo")) {
-          // Split-cour continuing preceding season (e.g. Mushoku Tensei Part 2, Spy x Family Part 2, 86 Part 2)
-          sNum = lastMainSeasonNum;
-          forcePart = partNum;
-        } else {
-          seasonCounter++;
-          sNum = seasonCounter;
-        }
-      } else {
-        // sNum was explicitly provided (e.g. curated franchise or TMDB mapped)
-        if (explicitSeason && partNum && partNum > 1) {
-          forcePart = partNum;
-        } else if (isFinalSeason && partNum && partNum > 1) {
-          forcePart = partNum;
-        }
-      }
-
-      // Check offset for split parts (e.g. JoJo Egypt offset 24 -> P2, Pokemon offset -> P2)
-      if (!forcePart && itemOffset > 0) {
-        forcePart = 2;
-      }
-
-      let shortLabel = forcePart && forcePart > 1 ? `S${sNum} P${forcePart}` : `S${sNum}`;
-
-      // Never silently drop a real season on label collision: disambiguate into the next Part or Season
-      if (usedLabels.has(shortLabel)) {
-        const isLikelyCour =
-          Boolean(partNum && partNum > 1) ||
-          itemOffset > 0 ||
-          (item.seasonYear != null && lastSeasonYear != null && Math.abs(item.seasonYear - lastSeasonYear) <= 1 && isFinalSeason);
-
-        if (isLikelyCour) {
-          let nextPart = Math.max((forcePart || 1) + 1, 2);
-          while (usedLabels.has(`S${sNum} P${nextPart}`)) {
-            nextPart++;
-          }
-          forcePart = nextPart;
-          shortLabel = `S${sNum} P${nextPart}`;
-        } else {
-          seasonCounter = Math.max(seasonCounter, sNum) + 1;
-          sNum = seasonCounter;
-          forcePart = null;
-          shortLabel = `S${sNum}`;
-        }
-      }
-
-      usedLabels.add(shortLabel);
-      lastMainSeasonNum = sNum;
-      if (item.seasonYear) lastSeasonYear = item.seasonYear;
-      seasonCounter = Math.max(seasonCounter, sNum);
-
-      return {
-        ...item,
-        shortLabel,
-      };
-    });
+    const sortedSeasons = sortFranchiseEntries(validSeasons, sourceIndexMap);
+    const finalSeasons: FranchiseNodeItem[] = assignSeasonBadges(sortedSeasons).map((s) => ({
+      ...s,
+      shortLabel: s.shortLabel,
+    }));
 
     // Sort movies and specials chronologically, preserving source order when years are equal
     moviesList.sort((a, b) => {
       const yA = a.seasonYear || 9999;
       const yB = b.seasonYear || 9999;
       if (yA !== yB) return yA - yB;
-      const idxA = sourceNodes.findIndex(x => String(x.id) === String(a.id));
-      const idxB = sourceNodes.findIndex(x => String(x.id) === String(b.id));
-      return idxA - idxB;
+      return (sourceIndexMap.get(String(a.id)) ?? 0) - (sourceIndexMap.get(String(b.id)) ?? 0);
     });
 
     specialsList.sort((a, b) => {
       const yA = a.seasonYear || 9999;
       const yB = b.seasonYear || 9999;
       if (yA !== yB) return yA - yB;
-      const idxA = sourceNodes.findIndex(x => String(x.id) === String(a.id));
-      const idxB = sourceNodes.findIndex(x => String(x.id) === String(b.id));
-      return idxA - idxB;
+      return (sourceIndexMap.get(String(a.id)) ?? 0) - (sourceIndexMap.get(String(b.id)) ?? 0);
     });
 
     return {
@@ -404,16 +202,11 @@ export function AnimeSeasonSelector({
     };
   }, [franchiseNodes, currentSeasons, currentAnimeId, currentSeasonId]);
 
-  // If there are no multi-part entries to switch between (e.g. standalone movie or single 1-season show with no specials/movies), don't show the bar
-  const totalEntries = seasons.length + movies.length + specials.length;
-  if (totalEntries <= 1) {
-    return null;
-  }
-
   const cleanCurrentId = String(currentAnimeId || "").trim().toLowerCase();
   const cleanSeasonId = String(currentSeasonId || "").trim().toLowerCase();
 
   // Exactly ONE entry in the entire selector must be active at any given moment.
+  // Hook MUST run unconditionally before the early return below (React Rules of Hooks).
   const activeItemId = useMemo(() => {
     const allItems = [...seasons, ...movies, ...specials];
     if (allItems.length === 0) return "";
@@ -449,6 +242,12 @@ export function AnimeSeasonSelector({
     // 3. Fallback: first TV season, or first overall item
     return seasons[0]?.id ? String(seasons[0].id) : (allItems[0]?.id ? String(allItems[0].id) : "");
   }, [seasons, movies, specials, cleanSeasonId, cleanCurrentId]);
+
+  // If there are no multi-part entries to switch between (e.g. standalone movie or single 1-season show with no specials/movies), don't show the bar
+  const totalEntries = seasons.length + movies.length + specials.length;
+  if (totalEntries <= 1) {
+    return null;
+  }
 
   const isItemActive = (item: FranchiseNodeItem) => {
     if (!item?.id || !activeItemId) return false;

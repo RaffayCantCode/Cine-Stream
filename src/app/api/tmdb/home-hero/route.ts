@@ -78,11 +78,21 @@ export async function GET(_request: NextRequest) {
           include_image_language: "en,null,ja",
         })) as any;
         if (imgRes && Array.isArray(imgRes.logos) && imgRes.logos.length > 0) {
-          const enLogo = imgRes.logos.find((l: any) => l.iso_639_1 === "en" && l.file_path);
-          const fallbackLogo = imgRes.logos.find((l: any) => l.file_path);
-          const chosen = enLogo || fallbackLogo;
+          const validLogos = imgRes.logos.filter(
+            (l: any) => typeof l?.file_path === "string" && l.file_path.trim().length > 0
+          );
+          const isRaster = (l: any) => !/\.svg$/i.test(l.file_path.trim());
+          const enLogos = validLogos.filter((l: any) => l.iso_639_1 === "en");
+          const chosen =
+            enLogos.find(isRaster) ||
+            enLogos[0] ||
+            validLogos.find(isRaster) ||
+            validLogos[0];
           if (chosen?.file_path) {
-            top.logoUrl = `https://image.tmdb.org/t/p/w500${chosen.file_path}`;
+            const normalized = chosen.file_path.trim().startsWith("/")
+              ? chosen.file_path.trim()
+              : `/${chosen.file_path.trim()}`;
+            top.logoUrl = `https://image.tmdb.org/t/p/w500${normalized.replace(/\.svg$/i, ".png")}`;
           }
         }
       } catch {}

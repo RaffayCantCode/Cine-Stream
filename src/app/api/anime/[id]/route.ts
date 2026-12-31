@@ -1,92 +1,141 @@
-export const dynamic = 'force-dynamic';
-export const runtime = 'edge';
+export const dynamic = "force-dynamic";
+export const runtime = "edge";
+
 import { NextRequest } from "next/server";
 import { fetchAnimeApi } from "@/lib/anime-fetch";
+import { withEdgeCache } from "@/lib/edge-cache";
 import { getMediaOverride, applyMediaOverride } from "@/lib/media-overrides";
 
 const animeNoStoreHeaders = {
   "Cache-Control": "private, no-store, no-cache, max-age=0, must-revalidate",
   "CDN-Cache-Control": "no-store",
   "Cloudflare-CDN-Cache-Control": "no-store",
-} as const;
-
-const animeCacheHeaders = {
-  "Cache-Control": "public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400",
-  "CDN-Cache-Control": "public, max-age=3600",
-  "Cloudflare-CDN-Cache-Control": "public, max-age=3600",
+  "X-Cache-Bypass": "1",
 } as const;
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
 
-  try {
-    const override = await getMediaOverride("anime", id);
-    const data = await fetchAnimeApi(`/series/${id}`, true);
+  return withEdgeCache(
+    request,
+    { edgeTtlSeconds: 1800, browserTtlSeconds: 600, swrSeconds: 86400 },
+    async () => {
+      try {
+        const [override, data] = await Promise.all([
+          getMediaOverride("anime", id).catch(() => null),
+          fetchAnimeApi(`/series/${id}`, true).catch(() => null),
+        ]);
 
-    if (!data || !data.success || !data.data) {
-      if (override) {
-        const synthetic = applyMediaOverride(null, override);
-        return Response.json({
+        if (override?.isHidden || override?.status === "hidden") {
+          return Response.json(
+            { error: "Anime is unavailable", success: false },
+            { status: 404, headers: animeNoStoreHeaders }
+          );
+        }
+
+        if (!data || !data.success || !data.data) {
+          if (override) {
+            const synthetic = applyMediaOverride(null, override);
+            return Response.json(
+              {
+                success: true,
+                data: {
+                  anime: {
+                    ...synthetic,
+                    episodes: [],
+                    totalEpisodes: 0,
+                    seasons: [],
+                  },
+                },
+              },
+              { headers: animeNoStoreHeaders }
+            );
+          }
+
+          return Response.json(
+            { error: "Anime not found", success: false },
+            { status: 404, headers: animeNoStoreHeaders }
+          );
+        }
+
+        const rawAnime = data.data;
+        const finalAnime = applyMediaOverride(rawAnime, override) || rawAnime;
+
+        const isOverrideRestricted = Boolean(
+          finalAnime.isHidden ||
+            finalAnime.isUpcoming ||
+            finalAnime.isUnavailable ||
+            override?.isHidden ||
+            override?.isUpcoming ||
+            override?.isUnavailable ||
+            override?.status === "hidden" ||
+            override?.status === "upcoming" ||
+            override?.status === "unavailable"
+        );
+
+        const episodes =
+          finalAnime.isUpcoming || finalAnime.isUnavailable ? [] : finalAnime.episodes || [];
+        const totalEps =
+          finalAnime.isUpcoming || finalAnime.isUnavailable
+            ? 0
+            : finalAnime.totalEpisodes ?? (Array.isArray(episodes) ? episodes.length : 0);
+        const seasons = finalAnime.seasons || [];
+
+        const activeSeason =
+          seasons.find((s: any) => String(s.id) === String(id)) ||
+          seasons.find((s: any) => s.isCurrent) ||
+          seasons[0];
+
+        const payload = {
           success: true,
           data: {
             anime: {
-              ...synthetic,
-              episodes: [],
-              totalEpisodes: 0,
-              seasons: [],
+              ...finalAnime,
+              episodes,
+              totalEpisodes: totalEps,
+              tmdbId: finalAnime.tmdbId ?? activeSeason?.tmdbId ?? null,
+              tmdbSeason: finalAnime.tmdbSeason ?? activeSeason?.tmdbSeasonNumber ?? 1,
+              episodeOffset: finalAnime.episodeOffset ?? activeSeason?.episodeOffset ?? 0,
+              countryOfOrigin: finalAnime.countryOfOrigin ?? null,
+              seasons,
             },
           },
-        }, { headers: animeCacheHeaders });
+        };
+
+        if (isOverrideRestricted) {
+          return Response.json(payload, { headers: animeNoStoreHeaders });
+        }
+
+        return Response.json(payload);
+      } catch (error) {
+        console.error("[Anime Details Error]:", error);
+        const fallbackOverride = await getMediaOverride("anime", id).catch(() => null);
+        if (fallbackOverride) {
+          const synthetic = applyMediaOverride(null, fallbackOverride);
+          return Response.json(
+            {
+              success: true,
+              data: {
+                anime: {
+                  ...synthetic,
+                  episodes: [],
+                  totalEpisodes: 0,
+                  seasons: [],
+                },
+              },
+            },
+            { headers: animeNoStoreHeaders }
+          );
+        }
+
+        return Response.json(
+          { error: "Failed to fetch anime details", success: false },
+          { status: 500, headers: animeNoStoreHeaders }
+        );
       }
-
-      return Response.json(
-        { error: "Anime not found", success: false },
-        { status: 404, headers: animeNoStoreHeaders }
-      );
     }
-
-    const rawAnime = data.data;
-    const finalAnime = applyMediaOverride(rawAnime, override) || rawAnime;
-
-    const episodes = (finalAnime.isUpcoming || finalAnime.isUnavailable) ? [] : (finalAnime.episodes || []);
-    const totalEps = (finalAnime.isUpcoming || finalAnime.isUnavailable) ? 0 : (finalAnime.totalEpisodes || episodes.length || 0);
-    const seasons = finalAnime.seasons || [];
-
-    return Response.json({
-      success: true,
-      data: {
-        anime: {
-          ...finalAnime,
-          episodes,
-          totalEpisodes: totalEps,
-          seasons,
-        },
-      },
-    }, { headers: animeCacheHeaders });
-  } catch (error) {
-    console.error("[Anime Details Error]:", error);
-    const fallbackOverride = await getMediaOverride("anime", id).catch(() => null);
-    if (fallbackOverride) {
-      const synthetic = applyMediaOverride(null, fallbackOverride);
-      return Response.json({
-        success: true,
-        data: {
-          anime: {
-            ...synthetic,
-            episodes: [],
-            totalEpisodes: 0,
-            seasons: [],
-          },
-        },
-      }, { headers: animeNoStoreHeaders });
-    }
-
-    return Response.json(
-      { error: "Failed to fetch anime details", success: false },
-      { status: 500, headers: animeNoStoreHeaders }
-    );
-  }
+  );
 }

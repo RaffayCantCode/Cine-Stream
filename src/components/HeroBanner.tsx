@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useState, useMemo, useCallback } from "react";
+import { memo, useEffect, useLayoutEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Play, Info, Star, Calendar, Sparkles } from "lucide-react";
@@ -34,16 +34,48 @@ interface HeroBannerProps {
 }
 
 const logoCache = new Map<string, string | null>();
+const LOGO_FETCH_TIMEOUT_MS = 4000;
+const LOGO_RENDER_GRACE_MS = 2000;
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function normalizeLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "null" || trimmed === "undefined" || trimmed === "__NONE__") {
+    return null;
+  }
+  if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://") && !trimmed.startsWith("/")) {
+    return null;
+  }
+  // TMDB CDN returns 404 for .svg files under resized prefixes like /t/p/w500/*.svg.
+  // Swapping .svg -> .png asks TMDB's CDN to rasterize and serve a valid PNG.
+  if (
+    trimmed.includes("image.tmdb.org/t/p/") &&
+    !trimmed.includes("/t/p/original/") &&
+    /\.svg(\?.*)?$/i.test(trimmed)
+  ) {
+    return trimmed.replace(/\.svg(\?.*)?$/i, ".png$1");
+  }
+  return trimmed;
+}
 
 function getCachedLogo(key: string): string | null | undefined {
   if (logoCache.has(key)) return logoCache.get(key);
   if (typeof window !== "undefined") {
     try {
-      const saved = sessionStorage.getItem(`logo_v7_${key}`);
-      if (saved) {
-        const val = saved === "null" ? null : saved;
-        logoCache.set(key, val);
-        return val;
+      const saved =
+        sessionStorage.getItem(`logo_v7_${key}`) ??
+        localStorage.getItem(`logo_v7_${key}`);
+      if (saved !== null) {
+        if (saved === "null" || saved === "__NONE__" || saved === "") {
+          logoCache.set(key, null);
+          return null;
+        }
+        const normalized = normalizeLogoUrl(saved);
+        if (normalized) {
+          logoCache.set(key, normalized);
+          return normalized;
+        }
       }
     } catch {}
   }
@@ -51,11 +83,12 @@ function getCachedLogo(key: string): string | null | undefined {
 }
 
 function saveLogoToCache(key: string, url: string | null) {
-  logoCache.set(key, url);
+  const normalized = normalizeLogoUrl(url);
+  logoCache.set(key, normalized);
   if (typeof window !== "undefined") {
     try {
-      if (url) {
-        sessionStorage.setItem(`logo_v7_${key}`, url);
+      if (normalized) {
+        sessionStorage.setItem(`logo_v7_${key}`, normalized);
       } else {
         sessionStorage.setItem(`logo_v7_${key}`, "null");
       }
@@ -117,19 +150,22 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
 
-  const title = item?.title || item?.name || "";
+  const title = (
+    item?.title ||
+    item?.name ||
+    (item as any)?.original_title ||
+    (item as any)?.original_name ||
+    ""
+  ).trim();
   const anilistId = (item as any)?.anilistId;
   const isAnime = item?.media_type === "anime" || !!anilistId || isTmdbAnime(item);
   const isTv = item?.media_type === "tv" || (!isAnime && !!item?.first_air_date && !item?.release_date);
   const isMovie = item?.media_type === "movie" || (!isAnime && !isTv);
   const effectiveId = (item as any)?.tmdbId || item?.id;
   const cacheKey = `${effectiveId || item?.id}-${title}`;
+  const providedLogoUrl = normalizeLogoUrl((item as any)?.logoUrl);
 
-  const [logoImgLoaded, setLogoImgLoaded] = useState(() => {
-    if ((item as any)?.logoUrl) return true;
-    const cached = getCachedLogo(cacheKey);
-    return !!cached;
-  });
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
 
   const [tmdbArtwork, setTmdbArtwork] = useState<{ backdropUrl: string | null; posterUrl: string | null }>(() => {
     if ((item as any)?.backdropUrl || (item as any)?.backdrop_url) {
@@ -147,62 +183,106 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
     return { backdropUrl: null, posterUrl: null };
   });
 
-  const [logoState, setLogoState] = useState<{ url: string | null; status: "cached" | "fetching" | "done" }>(() => {
-    if ((item as any)?.logoUrl) {
-      saveLogoToCache(cacheKey, (item as any).logoUrl);
-      return { url: (item as any).logoUrl, status: "cached" };
+  const [logoState, setLogoState] = useState<{
+    key: string;
+    url: string | null;
+    status: "cached" | "fetching" | "done";
+  }>(() => {
+    if (providedLogoUrl) {
+      saveLogoToCache(cacheKey, providedLogoUrl);
+      return { key: cacheKey, url: providedLogoUrl, status: "cached" };
     }
     const cached = getCachedLogo(cacheKey);
     if (cached !== undefined) {
-      return { url: cached, status: "cached" };
+      return { key: cacheKey, url: cached, status: "cached" };
     }
-    return { url: null, status: "fetching" };
+    if (!item?.id && !title) {
+      return { key: cacheKey, url: null, status: "done" };
+    }
+    return { key: cacheKey, url: null, status: "fetching" };
   });
 
-  const logoUrl = logoState.url;
-  const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [logoImgState, setLogoImgState] = useState<{
+    url: string | null;
+    status: "loading" | "loaded" | "failed";
+  }>({ url: null, status: "loading" });
+  const [expiredWaitKey, setExpiredWaitKey] = useState<string | null>(null);
+
+  const isCurrentLogoState = logoState.key === cacheKey;
+  const logoUrl = isCurrentLogoState ? logoState.url : providedLogoUrl;
+  const logoStatus = isCurrentLogoState ? logoState.status : providedLogoUrl ? "cached" : "fetching";
+  const logoImgLoaded = Boolean(logoUrl) && logoImgState.url === logoUrl && logoImgState.status === "loaded";
+  const logoImgFailed = Boolean(logoUrl) && logoImgState.url === logoUrl && logoImgState.status === "failed";
+  const logoWaitExpired = expiredWaitKey === cacheKey;
 
   // Reset load states and load logo & artwork on item change
   useEffect(() => {
     setUsePoster(false);
     setImgFailed(false);
     setImgLoaded(false);
-    setLogoImgFailed(false);
 
-    if (!item?.id) {
-      setLogoState({ url: null, status: "done" });
-      setLogoImgLoaded(false);
+    // Sync tmdbArtwork for the new slide so previous slide artwork never leaks
+    if ((item as any)?.backdropUrl || (item as any)?.backdrop_url) {
+      setTmdbArtwork({
+        backdropUrl: (item as any).backdropUrl || (item as any).backdrop_url,
+        posterUrl: (item as any).posterUrl || (item as any).poster_url || null,
+      });
+    } else if (typeof window !== "undefined") {
+      try {
+        const saved = sessionStorage.getItem(`artwork_v1_${cacheKey}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          setTmdbArtwork({
+            backdropUrl: parsed?.backdropUrl || null,
+            posterUrl: parsed?.posterUrl || null,
+          });
+        } else {
+          setTmdbArtwork({ backdropUrl: null, posterUrl: null });
+        }
+      } catch {
+        setTmdbArtwork({ backdropUrl: null, posterUrl: null });
+      }
+    } else {
+      setTmdbArtwork({ backdropUrl: null, posterUrl: null });
+    }
+
+    if (!item?.id && !title) {
+      setLogoState({ key: cacheKey, url: null, status: "done" });
       return;
     }
 
-    if ((item as any)?.logoUrl) {
-      const u = (item as any).logoUrl;
-      saveLogoToCache(cacheKey, u);
-      setLogoState({ url: u, status: "done" });
-      setLogoImgLoaded(true);
+    if (providedLogoUrl) {
+      saveLogoToCache(cacheKey, providedLogoUrl);
+      setLogoState({ key: cacheKey, url: providedLogoUrl, status: "done" });
       return;
     }
 
     const cached = getCachedLogo(cacheKey);
     if (cached !== undefined) {
-      setLogoState({ url: cached, status: "cached" });
-      setLogoImgLoaded(!!cached);
+      setLogoState({ key: cacheKey, url: cached, status: "cached" });
       return;
     }
 
-    setLogoImgLoaded(false);
+    setLogoState({ key: cacheKey, url: null, status: "fetching" });
     let isMounted = true;
+    const controller = new AbortController();
+    const fetchTimeout = setTimeout(() => controller.abort(), LOGO_FETCH_TIMEOUT_MS);
     const mediaType = isAnime ? "anime" : isMovie ? "movie" : "tv";
 
-    fetch(`/api/tmdb/logo?id=${effectiveId}&type=${mediaType}&title=${encodeURIComponent(title)}`, {
+    fetch(`/api/tmdb/logo?id=${encodeURIComponent(String(effectiveId ?? ""))}&type=${mediaType}&title=${encodeURIComponent(title)}`, {
       cache: "force-cache",
+      signal: controller.signal,
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted) return;
-        const url = data?.logoUrl || null;
-        saveLogoToCache(cacheKey, url);
-        setLogoState({ url, status: "done" });
+        clearTimeout(fetchTimeout);
+        const url = normalizeLogoUrl(data?.logoUrl);
+        // Only negative-cache when the API returned a clean response confirming no logo
+        if (data && typeof data === "object") {
+          saveLogoToCache(cacheKey, url);
+        }
+        setLogoState({ key: cacheKey, url, status: "done" });
         if (data?.backdropUrl || data?.posterUrl) {
           const art = {
             backdropUrl: data.backdropUrl || null,
@@ -216,14 +296,56 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
       })
       .catch(() => {
         if (!isMounted) return;
-        saveLogoToCache(cacheKey, null);
-        setLogoState({ url: null, status: "done" });
+        clearTimeout(fetchTimeout);
+        setLogoState({ key: cacheKey, url: null, status: "done" });
       });
 
     return () => {
       isMounted = false;
+      clearTimeout(fetchTimeout);
+      controller.abort();
     };
-  }, [item?.id, effectiveId, title, isMovie, isAnime, cacheKey]);
+  }, [item?.id, effectiveId, title, isMovie, isAnime, cacheKey, providedLogoUrl]);
+
+  // Synchronously verify already-cached <img> elements before paint so preloaded
+  // logos never get stuck at opacity-0 when onLoad does not re-fire, and broken
+  // cached images (complete && naturalWidth === 0) fall back to text immediately.
+  useIsomorphicLayoutEffect(() => {
+    if (!logoUrl || logoImgFailed || logoImgLoaded) return;
+    const img = logoImgRef.current;
+    if (!img || !img.complete) return;
+
+    if (img.naturalWidth >= 16 && img.naturalHeight >= 8) {
+      setLogoImgState({ url: logoUrl, status: "loaded" });
+    } else {
+      setLogoImgState({ url: logoUrl, status: "failed" });
+      saveLogoToCache(cacheKey, null);
+    }
+  }, [logoUrl, logoImgFailed, logoImgLoaded, cacheKey]);
+
+  // Never leave an empty/skeleton gap if the logo lookup or CDN image download stalls:
+  // after LOGO_RENDER_GRACE_MS, show the clean text title fallback automatically.
+  // If the artwork finishes loading cleanly afterward, it still upgrades smoothly.
+  useEffect(() => {
+    if (logoImgLoaded || logoImgFailed || logoWaitExpired) return;
+    if (logoStatus !== "fetching" && !logoUrl) return;
+
+    const timer = setTimeout(() => {
+      const img = logoImgRef.current;
+      if (logoUrl && img && img.complete) {
+        if (img.naturalWidth >= 16 && img.naturalHeight >= 8) {
+          setLogoImgState({ url: logoUrl, status: "loaded" });
+          return;
+        }
+        setLogoImgState({ url: logoUrl, status: "failed" });
+        saveLogoToCache(cacheKey, null);
+        return;
+      }
+      setExpiredWaitKey(cacheKey);
+    }, LOGO_RENDER_GRACE_MS);
+
+    return () => clearTimeout(timer);
+  }, [logoStatus, logoUrl, logoImgLoaded, logoImgFailed, logoWaitExpired, cacheKey]);
 
   // Dedicated fallback: For anime missing a widescreen backdrop, query TMDB search with include_anime=true
   useEffect(() => {
@@ -491,59 +613,77 @@ export const HeroBanner = memo(function HeroBanner({ item }: HeroBannerProps) {
           )}
 
           {/* Official ClearArt Logo OR Stylized Cinema Typography */}
-          <div className="relative mb-6 sm:mb-7 md:mb-8 flex items-center justify-center md:justify-start min-h-[52px] sm:min-h-[64px] md:min-h-[84px] max-w-[85%] sm:max-w-[380px] md:max-w-[460px]">
-            {/* Logo Image */}
-            {logoUrl && !logoImgFailed && (
-              <img
-                key={`logo-${logoUrl}`}
-                src={logoUrl}
-                alt={title}
-                className={`max-h-24 sm:max-h-28 md:max-h-36 w-auto object-contain drop-shadow-[0_10px_25px_rgba(0,0,0,0.95)] transition-all duration-300 ease-out ${
-                  logoImgLoaded ? "opacity-100 scale-100" : "opacity-0 scale-95 pointer-events-none"
-                }`}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                onLoad={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.naturalWidth || !img.naturalHeight) {
-                    setLogoImgFailed(true);
-                    return;
-                  }
-                  setLogoImgLoaded(true);
-                }}
-                onError={() => {
-                  setLogoImgFailed(true);
-                  setLogoImgLoaded(false);
-                  saveLogoToCache(cacheKey, null);
-                }}
-              />
-            )}
+          {(() => {
+            const canRenderLogoImg = Boolean(logoUrl) && !logoImgFailed;
+            const showLoadedLogo = canRenderLogoImg && logoImgLoaded;
+            const isAwaitingLogo =
+              !showLoadedLogo &&
+              !logoWaitExpired &&
+              (logoStatus === "fetching" || canRenderLogoImg);
+            const showTitleFallback = !showLoadedLogo && !isAwaitingLogo && Boolean(title);
 
-            {/* If fetching logo, keep clean skeleton placeholder rather than jarring raw text */}
-            {logoState.status === "fetching" && !logoUrl && (
-              <div className="h-10 sm:h-12 md:h-14 w-48 sm:w-60 md:w-72 rounded-xl skeleton-pulse opacity-40" />
-            )}
+            return (
+              <div className="relative mb-6 sm:mb-7 md:mb-8 flex items-center justify-center md:justify-start min-h-[52px] sm:min-h-[64px] md:min-h-[84px] w-full max-w-[92%] sm:max-w-xl md:max-w-2xl">
+                {/* Logo Image — stays out of flow while decoding so it never creates an empty gap or shifts layout */}
+                {canRenderLogoImg && logoUrl && (
+                  <img
+                    ref={logoImgRef}
+                    key={`logo-${cacheKey}-${logoUrl}`}
+                    src={logoUrl}
+                    alt={title}
+                    className={
+                      showLoadedLogo
+                        ? "relative max-h-24 sm:max-h-28 md:max-h-36 max-w-[85%] sm:max-w-[380px] md:max-w-[460px] w-auto object-contain drop-shadow-[0_10px_25px_rgba(0,0,0,0.95)] transition-all duration-300 ease-out opacity-100 scale-100"
+                        : "absolute left-0 top-0 max-h-24 sm:max-h-28 md:max-h-36 max-w-[85%] sm:max-w-[380px] md:max-w-[460px] w-auto object-contain opacity-0 scale-95 pointer-events-none"
+                    }
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth < 16 || img.naturalHeight < 8) {
+                        setLogoImgState({ url: logoUrl, status: "failed" });
+                        saveLogoToCache(cacheKey, null);
+                        return;
+                      }
+                      setLogoImgState({ url: logoUrl, status: "loaded" });
+                    }}
+                    onError={() => {
+                      setLogoImgState({ url: logoUrl, status: "failed" });
+                      saveLogoToCache(cacheKey, null);
+                    }}
+                  />
+                )}
 
-            {/* Stylized Typography — shown whenever no usable logo artwork is available */}
-            {logoState.status !== "fetching" && (!logoUrl || logoImgFailed) && title && (
-              <h1
-                className="text-white font-black line-clamp-2 drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] tracking-tight select-text animate-fade-in"
-                style={{
-                  fontSize:
-                    title.length > 40
-                      ? "clamp(1.8rem, 3.6vw, 2.8rem)"
-                      : title.length > 25
-                      ? "clamp(2.2rem, 4.6vw, 3.5rem)"
-                      : "clamp(2.5rem, 5.4vw, 4.2rem)",
-                  letterSpacing: "-0.02em",
-                  lineHeight: 1.05,
-                }}
-              >
-                {title}
-              </h1>
-            )}
-          </div>
+                {/* Brief visible shimmer while resolving/downloading logo (auto-falls back to text after grace window) */}
+                {isAwaitingLogo && (
+                  <div
+                    aria-hidden
+                    className="h-10 sm:h-12 md:h-14 w-48 sm:w-60 md:w-72 rounded-xl bg-white/[0.08] border border-white/[0.06] skeleton-pulse"
+                  />
+                )}
+
+                {/* Stylized Typography — shown whenever no usable logo artwork is available, failed, or timed out */}
+                {showTitleFallback && (
+                  <h1
+                    className="text-white font-black line-clamp-2 drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] tracking-tight select-text animate-in fade-in duration-300"
+                    style={{
+                      fontSize:
+                        title.length > 40
+                          ? "clamp(1.8rem, 3.6vw, 2.8rem)"
+                          : title.length > 25
+                          ? "clamp(2.2rem, 4.6vw, 3.5rem)"
+                          : "clamp(2.5rem, 5.4vw, 4.2rem)",
+                      letterSpacing: "-0.02em",
+                      lineHeight: 1.05,
+                    }}
+                  >
+                    {title}
+                  </h1>
+                )}
+              </div>
+            );
+          })()}
 
           {/* High-Impact Details Row (Rating, Year, Media Type, Quality) BELOW artwork */}
           <div className="flex flex-wrap justify-center md:justify-start items-center gap-2 sm:gap-2.5 mb-3.5">
