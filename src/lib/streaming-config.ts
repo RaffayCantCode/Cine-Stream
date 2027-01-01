@@ -50,14 +50,14 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidora", "bingr", "vid
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (embedmaster), 4=good (cinezo), 5=ok (vidgold), 6=backup (vidsrc).
+// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (vidarium), 4=good (embedmaster), 5=good (cinezo), 6=backup (vidsrc).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
     vidy: "best",
     vidora: "best",
+    vidarium: "good",
     embedmaster: "good",
     cinezo: "good",
-    vidgold: "ok",
     vidsrc: "backup",
   },
   anime: {
@@ -97,9 +97,9 @@ export function resolveSourceConfig(
   });
 
   if (category === "movie") {
-    const hasCurrentSet = byKey.has("cinezo") && byKey.has("vidgold");
+    const hasCurrentSet = byKey.has("cinezo") && byKey.has("vidarium");
     if (!hasCurrentSet) {
-      // Legacy DB rows predating CineZo & VidGold — adopt new default order & tags cleanly
+      // Legacy DB rows predating Vidarium — adopt new default order & tags cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -163,7 +163,7 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v8";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v9";
 const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes so admin source changes propagate quickly
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;

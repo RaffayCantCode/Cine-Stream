@@ -26,6 +26,14 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 3",
+    baseUrl: "https://vidarium.st",
+    type: "vidarium",
+    quality: "Good",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://vidarium.st",
+  },
+  {
+    name: "Source 4",
     baseUrl: "https://embedmaster.link",
     type: "embedmaster",
     quality: "Good",
@@ -33,20 +41,12 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
     healthCheckUrl: "https://embedmaster.link",
   },
   {
-    name: "Source 4",
+    name: "Source 5",
     baseUrl: "https://player.cinezo.live",
     type: "cinezo",
     quality: "Good",
     supportsNativeFullscreen: true,
     healthCheckUrl: "https://player.cinezo.live",
-  },
-  {
-    name: "Source 5",
-    baseUrl: "https://player.vidgold.net",
-    type: "vidgold",
-    quality: "Ok",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://player.vidgold.net",
   },
   {
     name: "Source 6",
@@ -116,9 +116,9 @@ function buildEmbedUrl(
       return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}?${params}`;
     }
 
-    case "vidgold":
+    case "vidarium":
       if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
-      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}`;
+      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}?autonext=0&episodes=0&hide=episodes`;
 
     case "embedmaster": {
       const baseEmbed =
@@ -198,9 +198,9 @@ export function getStreamingSources(
   const defaultMovieTags: Record<string, string> = {
     vidy: "best",
     vidora: "best",
+    vidarium: "good",
     embedmaster: "good",
     cinezo: "good",
-    vidgold: "ok",
     vidsrc: "backup",
   };
   return STREAMING_APIS.map((api) => ({
