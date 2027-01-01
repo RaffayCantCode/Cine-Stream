@@ -1142,7 +1142,9 @@ export function useAnimeData(id: string, initialData?: any | null) {
       if (!merged) return;
 
       // Only re-trigger episodes if browser didn't already trigger them, OR if server brought
-      // authoritative curated TMDB / season / override info that differs from our last hints sig.
+      // an upcoming/unavailable override, OR if targetSeasonId actually switched to a different season.
+      // NEVER abort & restart an already-in-flight /episodes request just because browser lacked tmdbId
+      // (the /episodes resolver already resolves curated/AniZip/TMDB server-side in one shot!).
       const targetSeasonId = resolveTargetSeasonIdForAnime(
         id,
         merged.anime,
@@ -1153,14 +1155,13 @@ export function useAnimeData(id: string, initialData?: any | null) {
       const targetSeason = (merged.anime.seasons || []).find(
         (s) => String(s.id) === String(targetSeasonId)
       );
-      const serverHintsSig = `${String(targetSeason?.id || targetSeasonId)}|${
-        targetSeason?.tmdbId ?? merged.anime.tmdbId ?? ""
-      }|${targetSeason?.tmdbSeasonNumber ?? ""}|${targetSeason?.episodeOffset ?? 0}`;
+      const resolvedSeasonId = String(targetSeason?.id || targetSeasonId);
+      const lastTriggeredSeasonId = lastEpisodeHintsSigRef.current.split("|")[0] || "";
 
       const needsEpisodeRefresh =
         !episodesTriggeredByBrowser ||
         Boolean(merged.anime.isUpcoming || merged.anime.isUnavailable) ||
-        serverHintsSig !== lastEpisodeHintsSigRef.current;
+        (Boolean(lastTriggeredSeasonId) && resolvedSeasonId !== lastTriggeredSeasonId);
 
       applyMergedAndLoadEpisodes(merged, needsEpisodeRefresh);
     });
@@ -1221,7 +1222,8 @@ export function useAnimeData(id: string, initialData?: any | null) {
   }, [id]);
 
   // ── DEFERRED WATCH ORDER HYDRATION (runs idle after hero + episodes start) ──
-  const animeTitleForWatchOrder = getSafeAnimeTitle(anime?.name || "");
+  const animeTitleRef = useRef<string>("");
+  animeTitleRef.current = getSafeAnimeTitle(anime?.name || "");
   useEffect(() => {
     if (!id || !anime?.id || anime._isPreviewSeed || isHiddenOverride) return;
 
@@ -1241,12 +1243,12 @@ export function useAnimeData(id: string, initialData?: any | null) {
     let cancelled = false;
     const cancelIdle = scheduleIdle(() => {
       if (cancelled) return;
-      watchOrderFetchedForRef.current = fetchKey;
 
+      const latestTitle = animeTitleRef.current || getSafeAnimeTitle(animeRef.current?.name || "");
       const normalize = (v: any) => String(v || "").replace(/[^a-z0-9]/g, "").toLowerCase();
       const currentAnimeId = String(anime.id || "").trim();
       const currentRouteId = String(id || "").trim();
-      const currentTitleKey = normalize(animeTitleForWatchOrder);
+      const currentTitleKey = normalize(latestTitle);
 
       const belongsToCurrentAnime = (nodes: FranchiseNode[]) =>
         nodes.some((n) => {
@@ -1267,11 +1269,12 @@ export function useAnimeData(id: string, initialData?: any | null) {
 
       void fetchJson<{ success: boolean; data: { franchiseNodes: FranchiseNode[] } }>(
         `/api/anime/${encodeURIComponent(id)}/watch-order?v=${ANIME_API_VERSION}&title=${encodeURIComponent(
-          animeTitleForWatchOrder
+          latestTitle
         )}`
       )
         .then((res) => {
           if (cancelled) return;
+          watchOrderFetchedForRef.current = fetchKey;
           const nodes = res?.data?.franchiseNodes;
           if (nodes && nodes.length > 1 && belongsToCurrentAnime(nodes)) {
             if (nodes.length >= franchiseNodesRef.current.length) {
@@ -1284,13 +1287,13 @@ export function useAnimeData(id: string, initialData?: any | null) {
           }
         })
         .catch(() => {});
-    }, 200);
+    }, 150);
 
     return () => {
       cancelled = true;
       cancelIdle();
     };
-  }, [id, anime?.id, anime?._isPreviewSeed, animeTitleForWatchOrder, isHiddenOverride]);
+  }, [id, anime?.id, anime?._isPreviewSeed, isHiddenOverride]);
 
   // ── DEFERRED RECOMMENDATIONS HYDRATION ───────────────────────────────────
   const animeFormat = getSafeAnimeTitle(

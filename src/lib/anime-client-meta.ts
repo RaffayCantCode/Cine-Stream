@@ -272,6 +272,26 @@ const ANILIST_DETAIL_QUERY = `query ($id: Int) {
           bannerImage
           coverImage { extraLarge large }
           startDate { year month day }
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                idMal
+                type
+                title { romaji english native }
+                episodes
+                status
+                season
+                seasonYear
+                format
+                duration
+                bannerImage
+                coverImage { extraLarge large }
+                startDate { year month day }
+              }
+            }
+          }
         }
       }
     }
@@ -338,40 +358,56 @@ function buildAniListResult(media: any): ClientAnimeMetaResult {
   ];
 
   const allowedRelations = new Set(["SEQUEL", "PREQUEL", "ALTERNATIVE", "SIDE_STORY", "SPIN_OFF", "PARENT"]);
+  const allowedHop2Relations = new Set(["SEQUEL", "PREQUEL", "PARENT"]);
+
+  const pushRelationNode = (n: any) => {
+    if (!n?.id) return;
+    if (n.type && n.type !== "ANIME") return;
+    const nId = String(n.id);
+    if (seenNodeIds.has(nId)) return;
+    seenNodeIds.add(nId);
+
+    const nEnglish =
+      typeof n.title?.english === "string" &&
+      n.title.english.trim() &&
+      !isLikelyJapaneseText(n.title.english)
+        ? n.title.english.trim()
+        : null;
+    const nTitle = getSafeAnimeTitle(nEnglish || n.title?.romaji || n.title?.native || "Season");
+    const nEps = n.format === "MOVIE" ? 1 : (typeof n.episodes === "number" && n.episodes > 0 ? n.episodes : null);
+
+    nodes.push({
+      id: nId,
+      anilistId: n.id,
+      idMal: n.idMal ? Number(n.idMal) : null,
+      title: nTitle,
+      episodes: nEps,
+      totalEpisodes: nEps,
+      format: n.format || "TV",
+      season: n.season || null,
+      seasonYear: n.seasonYear || n.startDate?.year || null,
+      status: n.status || null,
+      duration: n.duration || null,
+      coverImage: n.coverImage?.extraLarge || n.coverImage?.large || null,
+      bannerImage: n.bannerImage || null,
+    });
+  };
+
   if (Array.isArray(media.relations?.edges)) {
     for (const edge of media.relations.edges) {
       const rel = edge?.relationType;
       const n = edge?.node;
       if (!allowedRelations.has(rel) || !n?.id) continue;
-      if (n.type && n.type !== "ANIME") continue;
-      const nId = String(n.id);
-      if (seenNodeIds.has(nId)) continue;
-      seenNodeIds.add(nId);
+      pushRelationNode(n);
 
-      const nEnglish =
-        typeof n.title?.english === "string" &&
-        n.title.english.trim() &&
-        !isLikelyJapaneseText(n.title.english)
-          ? n.title.english.trim()
-          : null;
-      const nTitle = getSafeAnimeTitle(nEnglish || n.title?.romaji || n.title?.native || "Season");
-      const nEps = n.format === "MOVIE" ? 1 : (typeof n.episodes === "number" && n.episodes > 0 ? n.episodes : null);
-
-      nodes.push({
-        id: nId,
-        anilistId: n.id,
-        idMal: n.idMal ? Number(n.idMal) : null,
-        title: nTitle,
-        episodes: nEps,
-        totalEpisodes: nEps,
-        format: n.format || "TV",
-        season: n.season || null,
-        seasonYear: n.seasonYear || n.startDate?.year || null,
-        status: n.status || null,
-        duration: n.duration || null,
-        coverImage: n.coverImage?.extraLarge || n.coverImage?.large || null,
-        bannerImage: n.bannerImage || null,
-      });
+      // 2-hop prequel/sequel/parent traversal in the same single browser request
+      // so multi-season franchises (S1..S4, Movies) appear immediately even if CF Edge is 429'd!
+      if (Array.isArray(n.relations?.edges)) {
+        for (const hop2 of n.relations.edges) {
+          if (!allowedHop2Relations.has(hop2?.relationType) || !hop2?.node?.id) continue;
+          pushRelationNode(hop2.node);
+        }
+      }
     }
   }
 
@@ -763,19 +799,30 @@ export function mergeAnimeMetaSources(
     cleanTotal(preview?.totalEpisodes) ??
     null;
 
-  // Prefer server seasons (they carry curated TMDB mappings & overrides), fall back to browser 1-hop seasons
+  // Prefer server curated seasons, or whichever of server vs browser has MORE seasons
+  // (prevents a 1-item Kitsu fallback on CF Edge from wiping multi-season browser AniList relations!)
+  const serverNodesForSeasons = Array.isArray(server?.franchiseNodes) ? server.franchiseNodes : [];
+  const serverHasCurated = serverNodesForSeasons.some((n) => Boolean(n.curated));
+  const serverSeasons = Array.isArray(s?.seasons) ? s.seasons : [];
+  const browserSeasons = Array.isArray(b?.seasons) ? b.seasons : [];
   const rawSeasons =
-    s?.seasons && s.seasons.length > 0
-      ? s.seasons
-      : b?.seasons && b.seasons.length > 0
-      ? b.seasons
-      : [];
+    serverHasCurated && serverSeasons.length > 0
+      ? serverSeasons
+      : serverSeasons.length >= browserSeasons.length && serverSeasons.length > 0
+      ? serverSeasons
+      : browserSeasons.length > 0
+      ? browserSeasons
+      : serverSeasons;
 
-  // Enrich server seasons with idMal/startDate from browser AniList when missing
+  // Enrich chosen seasons with idMal/startDate/tmdbId from both server and browser
+  const serverSeasonById = new Map<string, SeasonInfo>(
+    serverSeasons.map((ss) => [String(ss.id), ss])
+  );
   const browserSeasonById = new Map<string, SeasonInfo>(
-    (b?.seasons || []).map((bs) => [String(bs.id), bs])
+    browserSeasons.map((bs) => [String(bs.id), bs])
   );
   const mergedSeasons: SeasonInfo[] = rawSeasons.map((season) => {
+    const ss = serverSeasonById.get(String(season.id));
     const bs = browserSeasonById.get(String(season.id));
     const isMain = String(season.id) === String(s?.id || b?.id || routeId);
     const updatedName =
@@ -785,10 +832,14 @@ export function mergeAnimeMetaSources(
     return {
       ...season,
       name: updatedName,
-      idMal: season.idMal ?? bs?.idMal ?? (isMain && b?.idMal ? Number(b.idMal) : null),
-      startDate: season.startDate ?? bs?.startDate ?? (isMain ? b?.startDate ?? null : null),
+      tmdbId: season.tmdbId ?? ss?.tmdbId ?? (isMain ? s?.tmdbId ?? null : null),
+      tmdbSeasonNumber: season.tmdbSeasonNumber ?? ss?.tmdbSeasonNumber ?? null,
+      episodeOffset: season.episodeOffset ?? ss?.episodeOffset ?? 0,
+      idMal: season.idMal ?? ss?.idMal ?? bs?.idMal ?? (isMain && b?.idMal ? Number(b.idMal) : null),
+      startDate: season.startDate ?? ss?.startDate ?? bs?.startDate ?? (isMain ? b?.startDate ?? null : null),
       totalEpisodes:
         cleanTotal(season.totalEpisodes) ??
+        cleanTotal(ss?.totalEpisodes) ??
         cleanTotal(bs?.totalEpisodes) ??
         season.totalEpisodes ??
         0,

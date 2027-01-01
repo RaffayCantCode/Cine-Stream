@@ -301,7 +301,7 @@ async function fetchTmdbSeasonsBatched(
     const chunk = unique.slice(i, i + chunkSize);
     const chunkMap = await withDeadline(
       fetchTmdbEpisodeData(tmdbId, chunk),
-      5000,
+      2500,
       new Map<string, TmdbEpisodeData>()
     );
     for (const [k, v] of chunkMap.entries()) {
@@ -445,44 +445,59 @@ export async function resolveAnimeEpisodes(
     if (!hintTmdbSeason && tmdbPattern[2]) hintTmdbSeason = parseInt(tmdbPattern[2], 10);
   }
 
-  // Step 0: Assemble metadata from curated table + fast getAnimeDetails (gracefully surviving Edge AniList 429s)
+  // Step 0: Instant synchronous curated lookup FIRST (0ms in-memory)
   const numericTargetId = /^\d+$/.test(targetSeasonId) ? parseInt(targetSeasonId, 10) : 0;
   const numericAnimeId = /^\d+$/.test(animeId) ? parseInt(animeId, 10) : 0;
 
-  const hasStrongRangeHints = Boolean(
-    isExplicitRange &&
-      (input.epStart || 1) > 1 &&
-      hintTmdbId &&
-      input.seasonName &&
-      input.totalEpisodes &&
-      input.totalEpisodes > 0
+  const earlyCuratedNodes = getCuratedAnimeFranchiseNodes(
+    numericTargetId || numericAnimeId,
+    input.seasonName || ""
+  );
+  const earlyCuratedItem =
+    earlyCuratedNodes?.find(
+      (n: any) =>
+        String(n.id) === targetSeasonId ||
+        String(n.anilistId) === targetSeasonId
+    ) || null;
+
+  const earlyKnownTmdbId: number | null =
+    (earlyCuratedItem?.tmdbId ? Number(earlyCuratedItem.tmdbId) : null) ?? hintTmdbId;
+
+  // Whenever the caller already supplied `seasonName` (browser-first AniList or /meta) OR we have
+  // a curated match, SKIP the slow `getAnimeDetails()` call completely! It would otherwise hit
+  // Cloudflare-throttled AniList -> Kitsu and burn 1.8–3.2s doing work we already have.
+  const canSkipServerDetails = Boolean(
+    (input.seasonName && input.seasonName.trim().length > 0) ||
+      earlyCuratedItem ||
+      (isExplicitRange && (input.epStart || 1) > 1 && earlyKnownTmdbId)
   );
 
-  // Start AniZip lookup + getAnimeDetails in parallel
+  // Start AniZip + (known TMDB /tv/{id}) + (only if needed: getAnimeDetails) ALL IN PARALLEL!
   const azParam = targetSeasonId.startsWith("kitsu-")
     ? `kitsu_id=${targetSeasonId.replace("kitsu-", "")}`
     : targetSeasonId.startsWith("mal-")
     ? `mal_id=${targetSeasonId.replace("mal-", "")}`
-    : targetSeasonId.startsWith("tmdb-") && hintTmdbId
-    ? `themoviedb_id=${hintTmdbId}`
+    : targetSeasonId.startsWith("tmdb-") && earlyKnownTmdbId
+    ? `themoviedb_id=${earlyKnownTmdbId}`
     : numericTargetId > 0
     ? `anilist_id=${numericTargetId}`
     : input.malId
     ? `mal_id=${input.malId}`
     : null;
 
-  const detailsBudgetMs = hasStrongRangeHints ? 700 : 1800;
-  const [rawMetaPrimary, azPrimary] = await Promise.all([
-    hasStrongRangeHints
+  const [rawMetaPrimary, azPrimary, earlyTmdbShowData] = await Promise.all([
+    canSkipServerDetails
       ? Promise.resolve<AnimeDetailsResult | null>(null)
-      : withDeadline(getAnimeDetails(targetSeasonId, 100, true), detailsBudgetMs, null),
-    azParam ? withDeadline(getRawAniZipData(azParam), 2200, null) : Promise.resolve(null),
+      : withDeadline(getAnimeDetails(targetSeasonId, 100, true), 1200, null),
+    azParam ? withDeadline(getRawAniZipData(azParam), 1200, null) : Promise.resolve(null),
+    earlyKnownTmdbId
+      ? (withDeadline(tmdbFetch(`/tv/${earlyKnownTmdbId}`), 1500, null) as Promise<{
+          seasons?: TmdbSeasonSummary[];
+        } | null>)
+      : Promise.resolve<{ seasons?: TmdbSeasonSummary[] } | null>(null),
   ]);
 
-  let meta: AnimeDetailsResult | null = rawMetaPrimary;
-  if (!meta && targetSeasonId !== animeId && !hasStrongRangeHints) {
-    meta = await withDeadline(getAnimeDetails(animeId, 100, true), 1400, null);
-  }
+  const meta: AnimeDetailsResult | null = rawMetaPrimary;
 
   const seasonFromMeta =
     meta?.seasons?.find((s) => String(s.id) === targetSeasonId) ||
@@ -508,12 +523,13 @@ export async function resolveAnimeEpisodes(
 
   const effectiveName =
     input.seasonName ||
+    earlyCuratedItem?.title ||
     seasonFromMeta?.name ||
     meta?.anime?.name ||
     azFallbackTitle ||
     `Anime ${targetSeasonId}`;
   const effectiveStatus = input.status || seasonFromMeta?.status || meta?.anime?.status || null;
-  const effectiveFormat = input.format || seasonFromMeta?.format || meta?.anime?.format || null;
+  const effectiveFormat = input.format || earlyCuratedItem?.format || seasonFromMeta?.format || meta?.anime?.format || null;
   const effectiveYear =
     seasonFromMeta?.seasonYear ??
     meta?.anime?.seasonYear ??
@@ -529,11 +545,12 @@ export async function resolveAnimeEpisodes(
 
   let aniZip = azPrimary;
   if (
+    !earlyKnownTmdbId &&
     (!aniZip?.mappings?.themoviedb_id && (!aniZip?.episodes || Object.keys(aniZip.episodes).length === 0)) &&
     effectiveMalId &&
     azParam !== `mal_id=${effectiveMalId}`
   ) {
-    const malAz = await withDeadline(getRawAniZipData(`mal_id=${effectiveMalId}`), 1600, null);
+    const malAz = await withDeadline(getRawAniZipData(`mal_id=${effectiveMalId}`), 900, null);
     if (malAz && (malAz.mappings?.themoviedb_id || (malAz.episodes && Object.keys(malAz.episodes).length > 0))) {
       aniZip = malAz;
     }
@@ -550,17 +567,18 @@ export async function resolveAnimeEpisodes(
       ? new Date(meta.anime.airingSchedule[1] * 1000).toISOString().slice(0, 10)
       : null);
 
-  // Curated franchise lookup (authoritative TMDB mapping!)
-  const curatedNodes = getCuratedAnimeFranchiseNodes(
-    numericTargetId || numericAnimeId,
-    effectiveName
-  );
+  // Curated franchise lookup (reuse early match or re-check with resolved effectiveName)
+  const curatedNodes =
+    earlyCuratedNodes ||
+    getCuratedAnimeFranchiseNodes(numericTargetId || numericAnimeId, effectiveName);
   const curatedItem =
+    earlyCuratedItem ||
     curatedNodes?.find(
       (n: any) =>
         String(n.id) === targetSeasonId ||
         String(n.anilistId) === targetSeasonId
-    ) || null;
+    ) ||
+    null;
 
   const cleanInputTotal =
     input.totalEpisodes && input.totalEpisodes > 0 && input.totalEpisodes !== 1500
@@ -629,18 +647,21 @@ export async function resolveAnimeEpisodes(
             }
             return found;
           })(),
-          1200,
+          900,
           null
         );
       }
     }
 
     if (resolvedTmdbId) {
-      const showData = (await withDeadline(
-        tmdbFetch(`/tv/${resolvedTmdbId}`),
-        3500,
-        null
-      )) as { seasons?: TmdbSeasonSummary[] } | null;
+      const showData =
+        resolvedTmdbId === earlyKnownTmdbId && earlyTmdbShowData
+          ? earlyTmdbShowData
+          : ((await withDeadline(
+              tmdbFetch(`/tv/${resolvedTmdbId}`),
+              1500,
+              null
+            )) as { seasons?: TmdbSeasonSummary[] } | null);
 
       if (showData?.seasons && Array.isArray(showData.seasons)) {
         tmdbSeasonsList = showData.seasons
@@ -880,10 +901,7 @@ export async function resolveAnimeEpisodes(
 
   // Windowed requests only touch 1–3 seasons; non-paginated WatchAnimeClient can fetch up to 25 seasons!
   const maxTmdbSeasonsToFetch = isPaginated ? 6 : 25;
-  const shouldFetchAfl =
-    !isMovie &&
-    !isSpecialOrOva &&
-    (isKnownAflSlug(effectiveName) || dynamicTotalEpisodes > 26);
+  const shouldFetchAfl = !isMovie && !isSpecialOrOva && isKnownAflSlug(effectiveName);
 
   const [fetchedTmdbEps, fillerLookup] = await Promise.all([
     resolvedTmdbId && neededTmdbSeasons.size > 0
@@ -900,7 +918,7 @@ export async function resolveAnimeEpisodes(
             effectiveName.replace(/\s*\([^)]*\)\s*/g, "").trim() || effectiveName,
             dynamicTotalEpisodes
           ),
-          1200,
+          700,
           null
         )
       : Promise.resolve<FillerLookup | null>(null),
@@ -1014,14 +1032,14 @@ export async function resolveAnimeEpisodes(
               fetchEpisodesFromKitsu(kitsuTarget, dynamicTotalEpisodes, {
                 epStart: rangeStart,
                 epEnd: rangeEnd,
-                deadlineMs: 1800,
+                deadlineMs: 1100,
               }),
-              1900,
+              1200,
               null
             )
           : Promise.resolve(null),
         needsTitles && effectiveMalId
-          ? withDeadline(fetchJikanEpisodesPage(effectiveMalId, jikanPage, 1750), 1850, new Map<number, NormalizedEpSource>())
+          ? withDeadline(fetchJikanEpisodesPage(effectiveMalId, jikanPage, 1100), 1200, new Map<number, NormalizedEpSource>())
           : Promise.resolve(new Map<number, NormalizedEpSource>()),
       ]);
 
