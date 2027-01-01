@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from "next/server";
 import { fetchJson, isTmdbAnime } from "@/lib/utils";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || "";
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
@@ -15,6 +16,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ results: [] });
   }
 
+  return withEdgeCache(request, { edgeTtlSeconds: 600, browserTtlSeconds: 180 }, async () => {
   const results: any[] = [];
 
   try {
@@ -214,13 +216,22 @@ export async function GET(request: NextRequest) {
     const { enrichMediaListWithOverrides } = await import("@/lib/media-overrides");
     const processedResults = await enrichMediaListWithOverrides(uniqueList);
 
-    return NextResponse.json({ results: processedResults.slice(0, 24) }, {
-      headers: {
-        "Cache-Control": "private, no-cache, no-store, max-age=0, must-revalidate",
-      },
-    });
+    const finalResults = processedResults.slice(0, 24);
+    return NextResponse.json(
+      { results: finalResults },
+      {
+        headers:
+          finalResults.length > 0
+            ? { "Cache-Control": "public, max-age=180, s-maxage=600" }
+            : { "Cache-Control": "no-store", "X-Cache-Bypass": "1" },
+      }
+    );
   } catch (error) {
     console.error("[Media Search API] Error:", error);
-    return NextResponse.json({ results: [] });
+    return NextResponse.json(
+      { results: [] },
+      { headers: { "Cache-Control": "no-store", "X-Cache-Bypass": "1" } }
+    );
   }
+  });
 }

@@ -5,7 +5,9 @@ import { searchAnime, getPopularAnime, getTrendingAnime, getAiringAnime, getUpco
 import { cacheHeaders } from "@/lib/tmdb";
 import { getCachedAnimeSection, setCachedAnimeSection } from "@/lib/server-cache";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const { searchParams } = request.nextUrl;
   const categoryRaw = searchParams.get("category") || "popular";
   const page = parseInt(searchParams.get("page") || "1", 10);
@@ -92,5 +94,6 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }
 

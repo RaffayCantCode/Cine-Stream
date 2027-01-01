@@ -3,6 +3,7 @@ export const runtime = 'edge';
 
 import { NextRequest } from "next/server";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 const OS_API_BASE = "https://api.opensubtitles.com/api/v1";
 
 // Uses OPENSUBTITLES_API_KEY env var — get a free one at:
@@ -26,6 +27,7 @@ export interface OpenSubtitlesTrack {
 }
 
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 600 }, async () => {
   const { searchParams } = new URL(request.url);
   const tmdbId = searchParams.get("tmdbId");
   const imdbId = searchParams.get("imdbId");
@@ -103,4 +105,5 @@ export async function GET(request: NextRequest) {
     console.error("[OpenSubtitles] Error:", err);
     return Response.json({ subtitles: [], error: "Failed to fetch subtitles" }, { status: 200 });
   }
+  });
 }

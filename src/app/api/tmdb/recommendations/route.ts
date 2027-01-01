@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 import { filterReleasedSafeContent, filterExcludeAnime } from "@/lib/utils";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 // Map Movie Genre IDs <-> TV Genre IDs so cross-media discovery stays tightly aligned
 const MOVIE_TO_TV_GENRES: Record<number, number[]> = {
   28: [10759], // Action -> Action & Adventure
@@ -35,6 +36,7 @@ function mapGenresToOppositeMedia(genreIds: number[], fromType: "movie" | "tv"):
 }
 
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const searchParams = request.nextUrl.searchParams;
   const rawMediaId = searchParams.get("mediaId");
   const rawMediaType = searchParams.get("mediaType");
@@ -275,4 +277,5 @@ export async function GET(request: NextRequest) {
       { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   }
+  });
 }

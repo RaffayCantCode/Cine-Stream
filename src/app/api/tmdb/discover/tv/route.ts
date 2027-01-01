@@ -3,7 +3,9 @@ export const dynamic = "force-dynamic";
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const searchParams = request.nextUrl.searchParams;
   const genreId = searchParams.get("genreId");
   let sortBy = searchParams.get("sortBy") || "popularity.desc";
@@ -73,4 +75,5 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return Response.json({ error: "Failed to discover TV shows" }, { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } });
   }
+  });
 }

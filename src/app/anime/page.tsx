@@ -1,5 +1,4 @@
 "use client";
-export const runtime = 'edge';
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Loader2 } from "lucide-react";

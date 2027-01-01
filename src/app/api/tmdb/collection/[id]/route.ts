@@ -15,10 +15,12 @@ import { customFranchises } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getCachedCollection, setCachedCollection } from "@/lib/server-cache";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withEdgeCache(request, { edgeTtlSeconds: 21600, browserTtlSeconds: 1800 }, async () => {
   try {
     const { id } = await params;
 
@@ -250,4 +252,5 @@ export async function GET(
       { status: 500, headers: noStoreHeaders }
     );
   }
+  });
 }

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import { compare } from "bcrypt-ts";
+import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
@@ -68,8 +68,20 @@ function getAuth() {
             // Block suspended, banned, or inactive accounts from signing in
             if (user.status && user.status !== "active") return null;
 
-            const isValid = await compare(password, user.password);
+            const { valid: isValid, needsUpgrade } = await verifyPassword(password, user.password);
             if (!isValid) return null;
+
+            // Transparently migrate legacy bcrypt users to native WebCrypto PBKDF2
+            // so future logins consume <1ms Worker CPU instead of >100ms.
+            if (needsUpgrade) {
+              try {
+                const upgradedHash = await hashPassword(password);
+                await database
+                  .update(users)
+                  .set({ password: upgradedHash })
+                  .where(eq(users.id, user.id));
+              } catch {}
+            }
 
             // Mark the user active and clear stale manga history before the
             // session starts, so a return after 30+ days starts clean.

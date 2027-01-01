@@ -184,7 +184,10 @@ export async function tmdbFetch(
     const edgeCache =
       !options?.noCache && edgeCaches?.default ? edgeCaches.default : null;
     const edgeCacheKey = edgeCache
-      ? new Request(fullUrl, { method: "GET" })
+      ? new Request(
+          `${fullUrl}${fullUrl.includes("?") ? "&" : "?"}_csf=${isVideos ? "v" : isSearch ? "s" : allowFuture ? "f" : "d"}`,
+          { method: "GET" }
+        )
       : null;
 
     // Start the admin hidden-override lookup together with the TMDB request.
@@ -201,18 +204,20 @@ export async function tmdbFetch(
         : null;
 
     const fetchPromise = (async () => {
-      let data: unknown = null;
+      let filtered: any = null;
+      let hitEdgeCache = false;
 
       if (edgeCache && edgeCacheKey) {
         try {
           const hit = await edgeCache.match(edgeCacheKey);
           if (hit) {
-            data = await hit.json();
+            filtered = await hit.json();
+            hitEdgeCache = true;
           }
         } catch {}
       }
 
-      if (data === null) {
+      if (!hitEdgeCache) {
         const res = await fetch(fullUrl, {
           ...fetchOptions,
           signal: AbortSignal.timeout(8000),
@@ -223,13 +228,14 @@ export async function tmdbFetch(
           return null;
         }
 
-        data = await res.json();
+        const rawData = await res.json();
+        filtered = isVideos ? rawData : filterTmdbResponse(rawData, isSearch, allowFuture);
 
-        if (edgeCache && edgeCacheKey && data) {
+        if (edgeCache && edgeCacheKey && filtered) {
           try {
             await edgeCache.put(
               edgeCacheKey,
-              new Response(JSON.stringify(data), {
+              new Response(JSON.stringify(filtered), {
                 headers: {
                   "Content-Type": "application/json",
                   "Cache-Control": `public, max-age=${revalidate}`,
@@ -239,8 +245,6 @@ export async function tmdbFetch(
           } catch {}
         }
       }
-
-      const filtered: any = isVideos ? data : filterTmdbResponse(data, isSearch, allowFuture);
 
       // Filter out any Movie or TV show marked as "hidden" in admin overrides
       if (

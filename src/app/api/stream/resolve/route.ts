@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'edge';
 
 import { NextRequest } from "next/server";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 export interface StreamResolutionResult {
   success: boolean;
@@ -32,6 +33,8 @@ export async function GET(request: NextRequest) {
   if (!id) {
     return Response.json({ error: "Missing media ID" }, { status: 400 });
   }
+
+  return withEdgeCache(request, { edgeTtlSeconds: 900, browserTtlSeconds: 300 }, async () => {
 
   const defaultEmbed =
     type === "movie"
@@ -140,9 +143,13 @@ export async function GET(request: NextRequest) {
   } catch {}
 
   // ── Fallback: Provide clean iframe embed URL ──
-  return Response.json({
-    success: false,
-    streamUrl: null,
-    fallbackUrl: defaultEmbed,
+  return Response.json(
+    {
+      success: false,
+      streamUrl: null,
+      fallbackUrl: defaultEmbed,
+    },
+    { headers: { "Cache-Control": "no-store", "X-Cache-Bypass": "1" } }
+  );
   });
 }

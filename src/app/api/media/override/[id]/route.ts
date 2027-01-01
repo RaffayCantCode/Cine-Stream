@@ -4,10 +4,12 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from "next/server";
 import { getMediaOverride, normalizeOverrideId } from "@/lib/media-overrides";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withEdgeCache(request, { edgeTtlSeconds: 300, browserTtlSeconds: 60 }, async () => {
   try {
     const { id } = await params;
     const { searchParams } = new URL(request.url);
@@ -45,4 +47,5 @@ export async function GET(
     console.error("[Public Media Override API] Error:", error);
     return NextResponse.json({ success: true, override: null }, { status: 200 });
   }
+  });
 }

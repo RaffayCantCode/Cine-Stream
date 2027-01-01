@@ -2,10 +2,12 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'edge';
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 export const revalidate = 3600;
 
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   try {
     // Fetch from a wide mix of quality sources in parallel:
     // trending (current popularity), top-rated movies, top-rated TV (all-time acclaimed),
@@ -102,4 +104,5 @@ export async function GET(_request: NextRequest) {
   } catch {
     return Response.json({ results: [] }, { status: 500 });
   }
+  });
 }

@@ -3,7 +3,9 @@ export const runtime = 'edge';
 import { NextResponse } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(request: Request) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const { searchParams } = new URL(request.url);
   const providerId = searchParams.get("providerId");
   const mediaType = searchParams.get("mediaType") || "movie"; // "movie" or "tv"
@@ -36,4 +38,5 @@ export async function GET(request: Request) {
     console.error("Discover provider error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
+  });
 }

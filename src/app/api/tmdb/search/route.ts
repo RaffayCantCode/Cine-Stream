@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 const STOP_WORDS = new Set(["the", "a", "an", "and", "of", "to", "in", "with", "part", "season"]);
 
 function normalizeQuery(value: string): string {
@@ -62,6 +63,7 @@ function isAnimeItem(item: any): boolean {
 }
 
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 300 }, async () => {
   const searchParams = request.nextUrl.searchParams;
   const query = searchParams.get("query");
   const type = searchParams.get("type") || "multi";
@@ -109,5 +111,6 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return Response.json({ error: "Failed to search" }, { status: 500 });
   }
+  });
 }
 

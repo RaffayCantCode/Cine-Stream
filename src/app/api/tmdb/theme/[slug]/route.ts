@@ -5,6 +5,7 @@ import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 import { filterExcludeAnime } from "@/lib/utils";
 import { getPopularAnime } from "@/lib/anime-fetch";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 const noStoreHeaders = {
   "Cache-Control": "private, no-store, no-cache, max-age=0, must-revalidate",
   "CDN-Cache-Control": "no-store",
@@ -100,6 +101,7 @@ const themeAnimeGenres: Record<string, string> = {
 };
 
 export async function GET(request: NextRequest, props: { params: Promise<{ slug: string }> }) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const params = await props.params;
   const page = request.nextUrl.searchParams.get("page") || "1";
   const typeFilter = request.nextUrl.searchParams.get("type") || "all";
@@ -243,4 +245,5 @@ export async function GET(request: NextRequest, props: { params: Promise<{ slug:
   } catch (error) {
     return Response.json({ error: "Failed to fetch theme" }, { status: 500, headers: noStoreHeaders });
   }
+  });
 }

@@ -3,6 +3,7 @@ export const runtime = 'edge';
 import { NextResponse } from "next/server";
 import { tmdbFetch } from "@/lib/tmdb";
 import { shouldAttemptPrimary, recordPrimarySuccess, recordPrimaryFailure } from "@/lib/anime-health";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 const ANILIST_API = "https://graphql.anilist.co";
 
@@ -97,6 +98,7 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withEdgeCache(request, { edgeTtlSeconds: 43200, browserTtlSeconds: 1800 }, async () => {
   const { id } = await params;
   const { searchParams } = new URL(request.url);
   const minItems = Math.max(parseInt(searchParams.get("minItems") || "14", 10), 1);
@@ -500,7 +502,11 @@ export async function GET(
     );
   } catch (error) {
     console.error("[Anime Recommendations Error]:", error);
-    return NextResponse.json({ success: false, items: [] });
+    return NextResponse.json(
+      { success: false, items: [] },
+      { headers: { "Cache-Control": "no-store", "X-Cache-Bypass": "1" } }
+    );
   }
+  });
 }
 

@@ -1,5 +1,6 @@
 export const runtime = 'edge';
 import { NextRequest, NextResponse } from "next/server";
+import { withEdgeCache } from "@/lib/edge-cache";
 import {
   getMangaTrending,
   getPopularManhwa,
@@ -25,6 +26,7 @@ export async function GET(
   request: NextRequest,
   props: { params: Promise<{ route: string[] }> }
 ) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 300 }, async () => {
   try {
     const params = await props.params;
     const route = params?.route || [];
@@ -172,6 +174,10 @@ export async function GET(
   return NextResponse.json({ success: false, error: "Invalid action" }, { status: 400 });
   } catch (outerErr: any) {
     console.error("[API/Manga] Outer GET error:", outerErr);
-    return jsonWithCache({ success: true, items: [] }, 60);
+    return NextResponse.json(
+      { success: true, items: [] },
+      { headers: { "Cache-Control": "no-store", "X-Cache-Bypass": "1" } }
+    );
   }
+  });
 }

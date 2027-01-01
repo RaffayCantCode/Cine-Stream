@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 // TMDB list endpoints don't support without_keywords/without_original_language.
 // We post-filter server-side to strip Japanese animated content (anime).
 function excludeAnime(results: any[]): any[] {
@@ -12,6 +13,7 @@ function excludeAnime(results: any[]): any[] {
 }
 
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 3600, browserTtlSeconds: 900 }, async () => {
   const searchParams = request.nextUrl.searchParams;
   const page = searchParams.get("page") || "1";
 
@@ -22,4 +24,5 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return Response.json({ error: "Failed to fetch popular movies" }, { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } });
   }
+  });
 }

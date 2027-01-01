@@ -58,6 +58,32 @@ export async function purgeEdgeCacheUrls(urls: string[]): Promise<{ attempted: n
   };
 }
 
+function getCfWaitUntil(): ((promise: Promise<unknown>) => void) | null {
+  try {
+    const cfContextSymbol = Symbol.for("__cloudflare-request-context__");
+    const cfContext = (globalThis as unknown as Record<symbol, { ctx?: { waitUntil?: (p: Promise<unknown>) => void } }>)[cfContextSymbol];
+    const waitUntil = cfContext?.ctx?.waitUntil;
+    if (typeof waitUntil === "function") {
+      return waitUntil.bind(cfContext.ctx);
+    }
+  } catch {}
+  return null;
+}
+
+function buildCanonicalCacheUrl(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  if (url.search && url.searchParams.size > 1) {
+    const entries = Array.from(url.searchParams.entries()).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0
+    );
+    url.search = "";
+    for (const [k, v] of entries) {
+      url.searchParams.append(k, v);
+    }
+  }
+  return url.toString();
+}
+
 export async function withEdgeCache(
   request: Request,
   options: EdgeCacheOptions,
@@ -74,7 +100,7 @@ export async function withEdgeCache(
   }
 
   const edgeCache = getEdgeCache();
-  const cacheKey = edgeCache ? new Request(url.toString(), { method: "GET" }) : null;
+  const cacheKey = edgeCache ? new Request(buildCanonicalCacheUrl(request.url), { method: "GET" }) : null;
 
   if (edgeCache && cacheKey) {
     try {
@@ -125,7 +151,13 @@ export async function withEdgeCache(
 
   if (edgeCache && cacheKey) {
     try {
-      await edgeCache.put(cacheKey, cacheableResponse.clone());
+      const putPromise = edgeCache.put(cacheKey, cacheableResponse.clone()).catch(() => {});
+      const waitUntil = getCfWaitUntil();
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
     } catch {}
   }
 

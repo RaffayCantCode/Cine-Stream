@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 import { getDb } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { hash } from "bcrypt-ts";
+import { hashPassword } from "@/lib/auth/password";
 import { z } from "zod";
 
 const registerSchema = z.object({
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const hashedPassword = await hash(password, 12);
+    const hashedPassword = await hashPassword(password);
 
     const [user] = await db
       .insert(users)

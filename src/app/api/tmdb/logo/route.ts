@@ -2,6 +2,7 @@ export const runtime = 'edge';
 
 import { NextRequest } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
+import { withEdgeCache } from "@/lib/edge-cache";
 
 export const revalidate = 2592000; // 30 days cache
 
@@ -52,6 +53,7 @@ function isTitleMatch(target: string, candidate: string): boolean {
 }
 
 export async function GET(request: NextRequest) {
+  return withEdgeCache(request, { edgeTtlSeconds: 86400 * 7, browserTtlSeconds: 3600 }, async () => {
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   const typeParam = searchParams.get("type") || "movie";
@@ -251,4 +253,5 @@ export async function GET(request: NextRequest) {
     console.error("[TMDB Logo API Error]:", error);
     return Response.json({ logoUrl: null }, { status: 200, headers: cacheHeaders(86400) });
   }
+  });
 }

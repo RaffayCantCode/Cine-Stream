@@ -8,7 +8,9 @@ import { customFranchises } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getCachedCollectionsList, setCachedCollectionsList } from "@/lib/server-cache";
 
-export async function GET() {
+import { withEdgeCache } from "@/lib/edge-cache";
+export async function GET(request: Request) {
+  return withEdgeCache(request, { edgeTtlSeconds: 21600, browserTtlSeconds: 1800 }, async () => {
   const cached = getCachedCollectionsList();
   if (cached) {
     return NextResponse.json({ collections: cached }, { headers: cacheHeaders(86400 * 7) });
@@ -71,4 +73,5 @@ export async function GET() {
     console.error("Collections error:", error);
     return NextResponse.json({ collections: [] }, { status: 500 });
   }
+  });
 }

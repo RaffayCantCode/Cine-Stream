@@ -3,7 +3,9 @@ export const runtime = 'edge';
 import { NextResponse } from "next/server";
 import { tmdbFetch, cacheHeaders } from "@/lib/tmdb";
 
+import { withEdgeCache } from "@/lib/edge-cache";
 export async function GET(request: Request) {
+  return withEdgeCache(request, { edgeTtlSeconds: 1800, browserTtlSeconds: 300 }, async () => {
   const { searchParams } = new URL(request.url);
   const query = searchParams.get("query");
   const providerIdsStr = searchParams.get("providerIds"); // pipe-separated
@@ -75,4 +77,5 @@ export async function GET(request: Request) {
     console.error("Provider search error:", error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } });
   }
+  });
 }
