@@ -1,15 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <!-- Midnight Slate Background Badge -->
-  <rect width="32" height="32" rx="8" fill="#090F15"/>
-  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.25" stroke="#D3D1CE" stroke-width="1.25" stroke-opacity="0.6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F1722"/>
+      <stop offset="100%" stop-color="#060A0F"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6E4E1" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#7B7D84" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="upperFacet" x1="16" y1="12" x2="50" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#C9C7C3"/>
+    </linearGradient>
+    <linearGradient id="lowerFacet" x1="16" y1="52" x2="50" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9A9CA3"/>
+      <stop offset="100%" stop-color="#DFDDD9"/>
+    </linearGradient>
+  </defs>
 
-  <!-- Bold Geometric Vault Monogram -->
-  <path d="M10 10C10 8.34 11.34 7 13 7H20C21.66 7 23 8.34 23 10V11C23 12.66 21.66 14 20 14H12C10.34 14 9 15.34 9 17V18C9 19.66 10.34 21 12 21H19C20.66 21 22 22.34 22 24V25C22 26.66 20.66 28 19 28H12C10.34 28 9 26.66 9 25" 
-        stroke="#D3D1CE" 
-        stroke-width="3" 
-        stroke-linecap="round" 
-        stroke-linejoin="round"/>
+  <rect width="64" height="64" rx="16" fill="url(#bgGrad)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" stroke="url(#borderGrad)" stroke-width="2"/>
 
-  <!-- Solid Crisp Play Delta in Center -->
-  <polygon points="14,12 21,16.5 14,21" fill="#D3D1CE" stroke="#090F15" stroke-width="0.8"/>
+  <path d="M16 30.8C16 21.4 23.3 14 32.8 14C37.2 14 41.3 15.6 44.3 18.4L49.7 23.2C50.6 24 50 25.5 48.8 25.5H38.2C37.2 25.5 36.3 25.1 35.6 24.5C34.1 23.2 32.1 22.4 29.8 22.4C25.3 22.4 21.8 25.9 21.8 30.8C21.8 31.6 21.1 32.3 20.3 32.3H17.5C16.7 32.3 16 31.6 16 30.8Z"
+        fill="url(#upperFacet)"/>
+  <path d="M48 33.2C48 42.6 40.7 50 31.2 50C26.8 50 22.7 48.4 19.7 45.6L14.3 40.8C13.4 40 14 38.5 15.2 38.5H25.8C26.8 38.5 27.7 38.9 28.4 39.5C29.9 40.8 31.9 41.6 34.2 41.6C38.7 41.6 42.2 38.1 42.2 33.2C42.2 32.4 42.9 31.7 43.7 31.7H46.5C47.3 31.7 48 32.4 48 33.2Z"
+        fill="url(#lowerFacet)"/>
+  <path d="M28.4 27C28.4 26.1 29.4 25.6 30.1 26.1L38.6 31.1C39.3 31.5 39.3 32.5 38.6 32.9L30.1 37.9C29.4 38.4 28.4 37.9 28.4 37V27Z"
+        fill="#FFFFFF"/>
 </svg>

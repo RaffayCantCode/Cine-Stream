@@ -38,7 +38,7 @@ export function LoadingScreen() {
 
           {/* Logo mark */}
           <img
-            src="/logo-icon.svg?v=22"
+            src="/logo-icon.svg?v=23"
             alt="CineStream"
             className="relative w-full h-full drop-shadow-lg"
             style={{

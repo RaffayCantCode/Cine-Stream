@@ -210,7 +210,7 @@ const SidebarInner = memo(function SidebarInner() {
         {/* ── Classic Mobile Top Header ── */}
         <header className="md:hidden fixed top-0 inset-x-0 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] premium-glass z-40 flex items-center justify-between px-4 transform-gpu">
           <Link href="/" className="flex items-center gap-2 shrink-0 min-w-0">
-            <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-7 h-7 drop-shadow-md shrink-0" />
+            <img src="/logo-icon.svg?v=23" alt="CineStream" className="w-7 h-7 drop-shadow-md shrink-0" />
             <span className="font-extrabold text-sm sm:text-base tracking-wider truncate">
               <span className="text-white">CINE</span>
               <span className="bg-gradient-to-r from-[#7B8EA9] via-[#A3B3CC] to-[#D3D1CE] bg-clip-text text-transparent">STREAM</span>
@@ -352,7 +352,7 @@ const SidebarInner = memo(function SidebarInner() {
               className="flex items-center gap-3 group min-w-0"
             >
               <img
-                src="/logo-icon.svg?v=22"
+                src="/logo-icon.svg?v=23"
                 alt="CineStream"
                 className="w-8 h-8 shrink-0 group-hover:scale-105 transition-transform drop-shadow"
               />
@@ -544,7 +544,7 @@ const SidebarInner = memo(function SidebarInner() {
         aria-label="CineStream Home"
         title="Go to Home"
       >
-        <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-7 h-7 shrink-0 drop-shadow group-hover:scale-105 transition-transform" />
+        <img src="/logo-icon.svg?v=23" alt="CineStream" className="w-7 h-7 shrink-0 drop-shadow group-hover:scale-105 transition-transform" />
         <span className="font-black text-base tracking-wider">
           <span className="text-white">CINE</span>
           <span className="bg-gradient-to-r from-[#7B8EA9] via-[#A3B3CC] to-[#D3D1CE] bg-clip-text text-transparent">STREAM</span>
@@ -754,7 +754,7 @@ const SidebarInner = memo(function SidebarInner() {
       {/* ── Mobile Top Header Bar ── */}
       <header className="md:hidden fixed top-0 inset-x-0 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] bg-[#090b10]/85 backdrop-blur-2xl border-b border-white/10 z-[60] flex items-center justify-between px-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0">
-          <img src="/logo-icon.svg?v=22" alt="CineStream" className="w-7 h-7 shrink-0 drop-shadow-md" />
+          <img src="/logo-icon.svg?v=23" alt="CineStream" className="w-7 h-7 shrink-0 drop-shadow-md" />
           <span className="font-black text-sm tracking-wider">
             <span className="text-white">CINE</span>
             <span className="bg-gradient-to-r from-[#7B8EA9] via-[#A3B3CC] to-[#D3D1CE] bg-clip-text text-transparent">STREAM</span>

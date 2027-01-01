@@ -33,13 +33,13 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/favicon.svg?v=22", type: "image/svg+xml" },
-      { url: "/icon-192.png?v=22", sizes: "192x192", type: "image/png" },
-      { url: "/icon-512.png?v=22", sizes: "512x512", type: "image/png" },
+      { url: "/favicon.svg?v=23", type: "image/svg+xml" },
+      { url: "/icon-192.png?v=23", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png?v=23", sizes: "512x512", type: "image/png" },
     ],
     apple: [
-      { url: "/apple-touch-icon.png?v=22", sizes: "180x180", type: "image/png" },
-      { url: "/apple-icon.png?v=22", sizes: "180x180", type: "image/png" },
+      { url: "/apple-touch-icon.png?v=23", sizes: "180x180", type: "image/png" },
+      { url: "/apple-icon.png?v=23", sizes: "180x180", type: "image/png" },
     ],
   },
   manifest: "/manifest.json",
@@ -55,7 +55,7 @@ export const metadata: Metadata = {
     siteName: "CineStream",
     images: [
       {
-        url: "/icon.png?v=22",
+        url: "/icon.png?v=23",
         width: 512,
         height: 512,
         alt: "CineStream Logo",
@@ -68,7 +68,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "CineStream - Movies, TV & Anime",
     description: "Stream premium curated Movies, TV Shows, and Anime.",
-    images: ["/icon.png?v=22"],
+    images: ["/icon.png?v=23"],
   },
 };
 
@@ -189,11 +189,11 @@ export default function RootLayout({
         <link rel="manifest" href="/manifest.json" />
 
         {/* Explicit Apple Touch Icons for iPhone Home Screen Bookmark & PWA */}
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=22" />
-        <link rel="shortcut icon" href="/favicon.svg?v=22" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=22" />
-        <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png?v=22" />
-        <link rel="apple-touch-icon" href="/apple-icon.png?v=22" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=23" />
+        <link rel="shortcut icon" href="/favicon.svg?v=23" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=23" />
+        <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png?v=23" />
+        <link rel="apple-touch-icon" href="/apple-icon.png?v=23" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

@@ -1,0 +1,48 @@
+CineStream
+Copyright (C) 2026 Raffay (RaffayCantCode)
+
+This software is licensed under the GNU Affero General Public License v3.0
+(AGPL-3.0). See the LICENSE file in the root of this repository for the full
+license text, including Section 15 (Disclaimer of Warranty) and Section 16
+(Limitation of Liability).
+
+================================================================================
+1. NO WARRANTY & LIMITATION OF LIABILITY
+================================================================================
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. In no event shall the author or copyright holders be liable
+for any claim, damages, or other liability arising from, out of, or in
+connection with the software or the use or other dealings in the software.
+
+================================================================================
+2. THIRD-PARTY CONTENT, METADATA & NON-HOSTING NOTICE
+================================================================================
+
+CineStream is an open-source web interface and metadata aggregation client.
+- This repository contains source code only; it does NOT host, store, upload,
+  distribute, or stream any copyrighted video, audio, or manga files.
+- Metadata (titles, synopses, posters, cast, episode lists) is retrieved via
+  public third-party APIs (such as TMDB, AniList, Kitsu, and AniZip) in
+  accordance with their respective terms.
+- Any external playback or reading links are resolved dynamically from
+  independent third-party providers over which the author has no control,
+  ownership, or affiliation.
+- All trademarks, logos, poster artwork, and media titles belong to their
+  respective copyright owners. CineStream is not endorsed by or affiliated with
+  TMDB, AniList, Kitsu, or any media studio or publisher.
+
+================================================================================
+3. DMCA / COPYRIGHT & GOOD-FAITH REMOVAL REQUESTS
+================================================================================
+
+Because CineStream does not host any media content, copyright holders seeking
+removal of hosted files should contact the respective third-party hosting
+provider directly.
+
+If you believe that any code, metadata reference, or asset within this
+repository infringes your intellectual property rights, please reach out in
+good faith via the repository's contact channel (https://cine-stream.site/contact
+or by opening a GitHub issue) with specific identification of the material so
+it can be reviewed and addressed promptly.
