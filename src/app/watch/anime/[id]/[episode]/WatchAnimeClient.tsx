@@ -48,10 +48,9 @@ interface WatchAnimeClientProps {
 const DEFAULT_ANIME_SERVERS: ServerOption[] = [
   { key: "animeplay",   name: "Source 1", type: "animeplay",   quality: "Recommended", tag: "recommended" },
   { key: "novuscloud",  name: "Source 2", type: "novuscloud",  quality: "Best",        tag: "best" },
-  { key: "yenime",      name: "Source 3", type: "yenime",      quality: "Best",        tag: "best" },
-  { key: "anisrc",      name: "Source 4", type: "anisrc",      quality: "Good",        tag: "good" },
-  { key: "justplay",    name: "Source 5", type: "justplay",    quality: "Good",        tag: "good" },
-  { key: "embedmaster", name: "Source 6", type: "embedmaster", quality: "Backup",      tag: "backup" },
+  { key: "anixo",       name: "Source 3", type: "anixo",       quality: "Best",        tag: "best" },
+  { key: "megavid",     name: "Source 4", type: "megavid",     quality: "Best",        tag: "best" },
+  { key: "embedmaster", name: "Source 5", type: "embedmaster", quality: "Backup",      tag: "backup" },
 ];
 
 export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeClientProps) {

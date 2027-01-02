@@ -105,6 +105,36 @@ export function buildAnimeEmbedUrls({
       break;
     }
 
+    case "anixo": {
+      if (primaryId) {
+        candidates.push(`https://anixo.buzz/embed/ani/${primaryId}/${episode}/sub`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://anixo.buzz/embed/mal/${effectiveMal}/${episode}/sub`);
+      }
+      if (primaryId) {
+        candidates.push(`https://anixo.buzz/embed/ani/${primaryId}/${episode}/dub`);
+      } else if (effectiveMal) {
+        candidates.push(`https://anixo.buzz/embed/mal/${effectiveMal}/${episode}/dub`);
+      }
+      break;
+    }
+
+    case "megavid": {
+      if (effectiveMal) {
+        candidates.push(`https://megavid.buzz/mal/${effectiveMal}/${episode}/sub`);
+      }
+      if (primaryId) {
+        candidates.push(`https://megavid.buzz/ani/${primaryId}/${episode}/sub`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://megavid.buzz/mal/${effectiveMal}/${episode}/dub`);
+      } else if (primaryId) {
+        candidates.push(`https://megavid.buzz/ani/${primaryId}/${episode}/dub`);
+      }
+      break;
+    }
+
     case "anisrc": {
       if (primaryId) {
         candidates.push(`https://anisrc.ru/embed/anime/${primaryId}/${episode}?autonext=0`);

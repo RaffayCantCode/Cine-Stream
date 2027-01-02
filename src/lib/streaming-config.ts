@@ -45,7 +45,7 @@ export interface SourceConfigEntry {
 
 // Default source order for anime (movies/TV order is derived from STREAMING_APIS
 // in streaming-fetch.ts via getDefaultMovieOrder). Keep in sync with the
-export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "novuscloud", "yenime", "anisrc", "justplay", "embedmaster"];
+export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "novuscloud", "anixo", "megavid", "embedmaster"];
 
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
@@ -63,9 +63,8 @@ export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   anime: {
     animeplay: "recommended",
     novuscloud: "best",
-    yenime: "best",
-    anisrc: "good",
-    justplay: "good",
+    anixo: "best",
+    megavid: "best",
     embedmaster: "backup",
   },
 };
@@ -108,11 +107,10 @@ export function resolveSourceConfig(
   } else if (category === "anime") {
     if (
       !byKey.has("novuscloud") ||
-      !byKey.has("anisrc") ||
-      !byKey.has("justplay") ||
-      !byKey.has("yenime")
+      !byKey.has("anixo") ||
+      !byKey.has("megavid")
     ) {
-      // Legacy DB rows predating dedicated anime sources — adopt new 6-source defaults cleanly
+      // Legacy DB rows predating verified .buzz anime sources — adopt new 5-source defaults cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -168,7 +166,7 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v14";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v15";
 const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes fresh TTL so admin source changes propagate quickly
 const SOURCE_CONFIG_STALE_MAX_MS = 24 * 60 * 60_000; // 24h stale-while-revalidate window for instant 0ms mount resolution
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;

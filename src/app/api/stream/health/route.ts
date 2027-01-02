@@ -14,6 +14,8 @@ const ALLOWED_EMBED_HOST_SUFFIXES: readonly string[] = [
   "embdmstrplayer.com",
   "megaplay.buzz",
   "novuscloud.buzz",
+  "anixo.buzz",
+  "megavid.buzz",
   "4animo.xyz",
   "anisrc.ru",
   "justplay.boo",

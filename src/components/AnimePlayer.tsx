@@ -37,6 +37,8 @@ interface ProviderSource {
   provider:
     | "animeplay"
     | "novuscloud"
+    | "anixo"
+    | "megavid"
     | "anisrc"
     | "justplay"
     | "yenime"
@@ -84,10 +86,9 @@ interface AnimePlayerProps {
 const PROVIDERS: ProviderSource[] = [
   { name: "Source 1", provider: "animeplay", color: "from-[#4B5694]/30 to-[#7288AE]/20", quality: "recommended" },
   { name: "Source 2", provider: "novuscloud", color: "from-[#8b5cf6]/30 to-[#a78bfa]/20", quality: "best" },
-  { name: "Source 3", provider: "yenime", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "best" },
-  { name: "Source 4", provider: "anisrc", color: "from-[#f59e0b]/30 to-[#fbbf24]/20", quality: "good" },
-  { name: "Source 5", provider: "justplay", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "good" },
-  { name: "Source 6", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "backup" },
+  { name: "Source 3", provider: "anixo", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "best" },
+  { name: "Source 4", provider: "megavid", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "best" },
+  { name: "Source 5", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "backup" },
 ];
 
 const QUALITY_STYLES: Record<string, string> = {

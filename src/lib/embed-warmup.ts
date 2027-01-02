@@ -23,17 +23,15 @@ export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
   "https://embdmstrplayer.com",
   "https://megaplay.buzz",
   "https://novuscloud.buzz",
-  "https://player.yenime.net",
-  "https://anisrc.ru",
-  "https://justplay.boo",
+  "https://anixo.buzz",
+  "https://megavid.buzz",
 ];
 
 export const ANIME_EMBED_ORIGINS: readonly string[] = [
   "https://megaplay.buzz",
   "https://novuscloud.buzz",
-  "https://player.yenime.net",
-  "https://anisrc.ru",
-  "https://justplay.boo",
+  "https://anixo.buzz",
+  "https://megavid.buzz",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
 ];
