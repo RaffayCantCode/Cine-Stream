@@ -305,6 +305,30 @@ export function VideoPlayer({
         }
       }
 
+      if (parsedMsg.type === "vidarium") {
+        const vEvt = String(parsedMsg.event || "");
+        if (vEvt === "ready" || vEvt === "play" || vEvt === "seeked") {
+          connection.reportPlaybackActive();
+        }
+        if (vEvt === "time" && typeof parsedMsg.time === "number") {
+          if (parsedMsg.time > 0) connection.reportPlaybackActive();
+          if (onProgress) onProgress(parsedMsg.time);
+        }
+        if (vEvt === "ended") {
+          if (onVideoEnd && !autoPlayTriggeredRef.current) {
+            autoPlayTriggeredRef.current = true;
+            onVideoEnd();
+          }
+        }
+        if (vEvt === "error") {
+          connection.reportPlaybackWarning(
+            parsedMsg.reason === "nostream"
+              ? `${currentSource?.name || "This source"} has no stream available for this title. Try another source.`
+              : `${currentSource?.name || "This source"} encountered a playback interruption.`
+          );
+        }
+      }
+
       if (parsedMsg.type === "video.ended" || parsedMsg.type === "video.next") {
         if (onProgress && parsedMsg.type === "video.ended") onProgress(999999);
         if (onVideoEnd && !autoPlayTriggeredRef.current) {
@@ -647,9 +671,8 @@ export function VideoPlayer({
                 className="w-full h-full border-0 bg-black"
                 style={{
                   backgroundColor: "#000000",
-                  colorScheme: "normal",
                 }}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
                 title={title || "Watch"}

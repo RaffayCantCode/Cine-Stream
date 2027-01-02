@@ -16,9 +16,9 @@
 export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
   "https://www.vidy.st",
   "https://vidora.ac",
-  "https://vidarium.st",
-  "https://player.vidgold.net",
   "https://player.cinezo.live",
+  "https://player.vidgold.net",
+  "https://vidarium.st",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
   "https://megaplay.buzz",
@@ -38,9 +38,9 @@ export const ANIME_EMBED_ORIGINS: readonly string[] = [
 export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [
   "https://www.vidy.st",
   "https://vidora.ac",
-  "https://vidarium.st",
-  "https://player.vidgold.net",
   "https://player.cinezo.live",
+  "https://player.vidgold.net",
+  "https://vidarium.st",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
 ];
@@ -48,6 +48,7 @@ export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [
 // Companion origins that an embed host redirects to or loads player assets from.
 const COMPANION_ORIGINS: Record<string, readonly string[]> = {
   "https://embedmaster.link": ["https://embdmstrplayer.com"],
+  "https://vidarium.st": ["https://challenges.cloudflare.com"],
   "https://vidnest.fun": ["https://vidnest.org"],
   "https://www.vidy.st": ["https://vidy.st"],
   "https://vidfast.pro": ["https://vidfast.vc"],

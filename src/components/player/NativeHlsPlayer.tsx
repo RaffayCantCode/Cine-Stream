@@ -836,6 +836,42 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           );
         }
       }
+
+      // Vidarium official Events API ({ type: "vidarium", event: "ready" | "play" | "time" | "ended" | "error", ... })
+      if (data.type === "vidarium") {
+        const vEvt = String(data.event || "");
+        const curT = typeof data.time === "number" ? data.time : null;
+        const durT =
+          typeof data.duration === "number" && data.duration > 0
+            ? data.duration
+            : embedDurationRef.current;
+
+        if (durT > 0) {
+          embedDurationRef.current = durT;
+        }
+        if (vEvt === "ready" || vEvt === "play" || vEvt === "seeked") {
+          hasEmbedBootedRef.current = true;
+          connection.reportPlaybackActive();
+        }
+        if (vEvt === "time" && curT !== null) {
+          if (curT > 0) {
+            hasEmbedBootedRef.current = true;
+            connection.reportPlaybackActive();
+          }
+          lastEmbedTimeRef.current = curT;
+          if (onProgress) onProgress(curT, durT);
+        }
+        if (vEvt === "ended" && mediaType !== "movie") {
+          if (onEnded) onEnded();
+        }
+        if (vEvt === "error") {
+          connection.reportPlaybackWarning(
+            data.reason === "nostream"
+              ? `${sourceName || "This source"} has no stream available for this title. Try another source.`
+              : `${sourceName || "This source"} reported a playback error. Try reloading or switching sources.`
+          );
+        }
+      }
     };
 
     window.addEventListener("message", handleEmbedMessage);
@@ -988,9 +1024,8 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                   minHeight: "100%",
                   border: 0,
                   backgroundColor: "#000000",
-                  colorScheme: "normal",
                 }}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 referrerPolicy="origin"
                 title={title || "Video Stream"}

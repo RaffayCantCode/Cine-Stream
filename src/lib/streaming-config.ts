@@ -50,14 +50,14 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidora", "bingr", "vid
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (vidarium), 4=good (vidgold), 5=good (cinezo), 6=good (embedmaster).
+// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (cinezo), 4=good (vidgold), 5=good (vidarium), 6=good (embedmaster).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
     vidy: "best",
     vidora: "best",
-    vidarium: "good",
-    vidgold: "good",
     cinezo: "good",
+    vidgold: "good",
+    vidarium: "good",
     embedmaster: "good",
   },
   anime: {
@@ -163,7 +163,7 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v10";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v11";
 const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes fresh TTL so admin source changes propagate quickly
 const SOURCE_CONFIG_STALE_MAX_MS = 24 * 60 * 60_000; // 24h stale-while-revalidate window for instant 0ms mount resolution
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;

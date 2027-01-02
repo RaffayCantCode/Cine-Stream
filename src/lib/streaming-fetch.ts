@@ -26,11 +26,11 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 3",
-    baseUrl: "https://vidarium.st",
-    type: "vidarium",
+    baseUrl: "https://player.cinezo.live",
+    type: "cinezo",
     quality: "Good",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://vidarium.st",
+    healthCheckUrl: "https://player.cinezo.live",
   },
   {
     name: "Source 4",
@@ -42,11 +42,11 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 5",
-    baseUrl: "https://player.cinezo.live",
-    type: "cinezo",
+    baseUrl: "https://vidarium.st",
+    type: "vidarium",
     quality: "Good",
     supportsNativeFullscreen: true,
-    healthCheckUrl: "https://player.cinezo.live",
+    healthCheckUrl: "https://vidarium.st",
   },
   {
     name: "Source 6",
@@ -202,9 +202,9 @@ export function getStreamingSources(
   const defaultMovieTags: Record<string, string> = {
     vidy: "best",
     vidora: "best",
-    vidarium: "good",
-    vidgold: "good",
     cinezo: "good",
+    vidgold: "good",
+    vidarium: "good",
     embedmaster: "good",
   };
   return STREAMING_APIS.map((api) => ({

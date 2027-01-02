@@ -93,9 +93,9 @@ export default function RootLayout({
         {/* Pre-warm DNS for primary streaming embed hosts */}
         <link rel="dns-prefetch" href="https://www.vidy.st" />
         <link rel="dns-prefetch" href="https://vidora.ac" />
-        <link rel="dns-prefetch" href="https://vidarium.st" />
-        <link rel="dns-prefetch" href="https://player.vidgold.net" />
         <link rel="dns-prefetch" href="https://player.cinezo.live" />
+        <link rel="dns-prefetch" href="https://player.vidgold.net" />
+        <link rel="dns-prefetch" href="https://vidarium.st" />
         <link rel="dns-prefetch" href="https://embedmaster.link" />
         <link rel="dns-prefetch" href="https://embdmstrplayer.com" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />

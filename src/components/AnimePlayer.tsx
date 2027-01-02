@@ -844,9 +844,8 @@ export function AnimePlayer({
                 className="w-full h-full border-0 bg-black"
                 style={{
                   backgroundColor: "#000000",
-                  colorScheme: "normal",
                 }}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
                 title={`${animeTitle} - Episode ${episode}`}
