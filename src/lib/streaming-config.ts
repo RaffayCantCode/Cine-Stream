@@ -50,15 +50,15 @@ export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidora", "bingr", "vid
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
 // Default tag per source when the admin has not overridden it.
-// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (vidarium), 4=good (embedmaster), 5=good (cinezo), 6=backup (vidsrc).
+// Movie/TV: 1=best (vidy), 2=best (vidora), 3=good (vidarium), 4=good (vidgold), 5=good (cinezo), 6=good (embedmaster).
 export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   movie: {
     vidy: "best",
     vidora: "best",
     vidarium: "good",
-    embedmaster: "good",
+    vidgold: "good",
     cinezo: "good",
-    vidsrc: "backup",
+    embedmaster: "good",
   },
   anime: {
     animeplay: "recommended",
@@ -97,9 +97,9 @@ export function resolveSourceConfig(
   });
 
   if (category === "movie") {
-    const hasCurrentSet = byKey.has("cinezo") && byKey.has("vidarium");
+    const hasCurrentSet = byKey.has("cinezo") && byKey.has("vidarium") && byKey.has("vidgold");
     if (!hasCurrentSet) {
-      // Legacy DB rows predating Vidarium — adopt new default order & tags cleanly
+      // Legacy DB rows predating VidGold swap — adopt new default order & tags cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -163,22 +163,34 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v9";
-const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes so admin source changes propagate quickly
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v10";
+const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes fresh TTL so admin source changes propagate quickly
+const SOURCE_CONFIG_STALE_MAX_MS = 24 * 60 * 60_000; // 24h stale-while-revalidate window for instant 0ms mount resolution
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;
 let inflightConfigPromise: Promise<Record<SourceCategory, SourceConfigEntry[]>> | null = null;
 
-function readStoredSourceConfig(): { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null {
+function readStoredSourceConfig(maxAgeMs = SOURCE_CONFIG_TTL_MS): { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(SOURCE_CONFIG_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.ts === "number" && parsed.data && Date.now() - parsed.ts < SOURCE_CONFIG_TTL_MS) {
+    if (parsed && typeof parsed.ts === "number" && parsed.data && Date.now() - parsed.ts < maxAgeMs) {
       return parsed;
     }
   } catch {}
   return null;
+}
+
+/**
+ * Synchronously peeks any in-memory or persisted source config on the client (stale-while-revalidate)
+ * so watch pages resolve the right source in a single render pass without aborting an in-flight iframe.
+ * Always call inside `useEffect` (never during SSR render) to keep hydration deterministic.
+ */
+export function peekCachedSourceConfig(): Record<SourceCategory, SourceConfigEntry[]> | null {
+  if (fetchCache?.data) return fetchCache.data;
+  const stored = readStoredSourceConfig(SOURCE_CONFIG_STALE_MAX_MS);
+  return stored?.data || null;
 }
 
 function writeStoredSourceConfig(entry: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> }): void {

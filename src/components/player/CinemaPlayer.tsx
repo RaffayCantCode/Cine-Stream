@@ -27,6 +27,11 @@ import { SOURCE_TAG_LABELS, TAG_STYLES, type SourceTag } from "@/lib/streaming-c
 import { DrawerSeason, DrawerEpisode } from "./EpisodeDrawer";
 import { useAmbientColor } from "@/hooks/useAmbientColor";
 import { getSiteSettings, useWatchedEpisodes } from "@/lib/user-settings";
+import {
+  ANIME_EMBED_ORIGINS,
+  MOVIE_TV_EMBED_ORIGINS,
+  preconnectEmbedOrigins,
+} from "@/lib/embed-warmup";
 
 export interface CinemaPlayerMetadata {
   title: string;
@@ -232,6 +237,13 @@ export function CinemaPlayer({
   const [reloadKey, setReloadKey] = useState(0);
   const [isReloading, setIsReloading] = useState(false);
   const reloadFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Refresh preconnect sockets right when user opens or hovers controls/sources menu
+  useEffect(() => {
+    if (islandOpen || showServerMenu) {
+      preconnectEmbedOrigins(isAnime ? ANIME_EMBED_ORIGINS : MOVIE_TV_EMBED_ORIGINS);
+    }
+  }, [islandOpen, showServerMenu, isAnime]);
 
   const handleReloadSource = useCallback(() => {
     setIsReloading(true);

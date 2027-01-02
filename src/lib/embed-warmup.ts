@@ -17,9 +17,10 @@ export const PRIMARY_EMBED_ORIGINS: readonly string[] = [
   "https://www.vidy.st",
   "https://vidora.ac",
   "https://vidarium.st",
+  "https://player.vidgold.net",
+  "https://player.cinezo.live",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
-  "https://player.cinezo.live",
   "https://megaplay.buzz",
   "https://vidnest.fun",
 ];
@@ -29,6 +30,7 @@ export const ANIME_EMBED_ORIGINS: readonly string[] = [
   "https://vidora.ac",
   "https://bingr.st",
   "https://vidnest.fun",
+  "https://vidnest.org",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
 ];
@@ -37,15 +39,17 @@ export const MOVIE_TV_EMBED_ORIGINS: readonly string[] = [
   "https://www.vidy.st",
   "https://vidora.ac",
   "https://vidarium.st",
+  "https://player.vidgold.net",
+  "https://player.cinezo.live",
   "https://embedmaster.link",
   "https://embdmstrplayer.com",
-  "https://player.cinezo.live",
-  "https://vidsrc.sh",
 ];
 
 // Companion origins that an embed host redirects to or loads player assets from.
 const COMPANION_ORIGINS: Record<string, readonly string[]> = {
   "https://embedmaster.link": ["https://embdmstrplayer.com"],
+  "https://vidnest.fun": ["https://vidnest.org"],
+  "https://www.vidy.st": ["https://vidy.st"],
   "https://vidfast.pro": ["https://vidfast.vc"],
   "https://autoembed.co": ["https://autoembed.me"],
   "https://bingr.one": ["https://bingr.st"],
@@ -54,8 +58,22 @@ const COMPANION_ORIGINS: Record<string, readonly string[]> = {
 
 export type OriginProbeResult = "reachable" | "unreachable" | "timeout" | "aborted";
 
-const PROBE_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes (in-memory only, never stale across reloads)
+export interface EmbedHealthVerifyResult {
+  healthy: boolean;
+  retryable: boolean;
+  indeterminate?: boolean;
+  status?: number;
+  reason?: string;
+}
+
+const PROBE_CACHE_TTL_MS = 90 * 1000; // 90 seconds (in-memory only, never stale across reloads)
+const PRECONNECT_STALE_MS = 8 * 1000; // Browsers close idle preconnected sockets after ~10s
+const EDGE_HEALTH_TTL_MS = 20 * 1000;
+
 const reachableCache = new Map<string, number>();
+const preconnectTimestamps = new Map<string, number>();
+const edgeHealthCache = new Map<string, { ts: number; data: EmbedHealthVerifyResult }>();
+const inflightEdgeProbes = new Map<string, Promise<EmbedHealthVerifyResult | null>>();
 
 let onlineListenerRegistered = false;
 function ensureOnlineCacheReset(): void {
@@ -63,9 +81,13 @@ function ensureOnlineCacheReset(): void {
   onlineListenerRegistered = true;
   window.addEventListener("online", () => {
     reachableCache.clear();
+    preconnectTimestamps.clear();
+    edgeHealthCache.clear();
   });
   window.addEventListener("offline", () => {
     reachableCache.clear();
+    preconnectTimestamps.clear();
+    edgeHealthCache.clear();
   });
 }
 
@@ -102,12 +124,20 @@ export function invalidateOriginWarmup(url?: string | null): void {
   const targets = [origin, ...(COMPANION_ORIGINS[origin] || [])];
   for (const target of targets) {
     reachableCache.delete(target);
+    preconnectTimestamps.delete(target);
+  }
+  if (url) {
+    edgeHealthCache.delete(url);
   }
 }
 
 /**
- * Idempotently add <link rel="dns-prefetch"> and <link rel="preconnect">
+ * Add or refresh <link rel="dns-prefetch"> and <link rel="preconnect">
  * for the given origins (plus any known redirect companion origins).
+ *
+ * Browsers close unused preconnected TCP/TLS sockets after ~10s, so when an origin's
+ * preconnect hint is older than PRECONNECT_STALE_MS (8s), we recycle the <link> node
+ * to trigger a fresh TCP/TLS handshake right before navigation or source switching.
  */
 export function preconnectEmbedOrigins(origins: readonly string[]): void {
   if (typeof document === "undefined" || !document.head) return;
@@ -123,6 +153,8 @@ export function preconnectEmbedOrigins(origins: readonly string[]): void {
     }
   }
 
+  const now = Date.now();
+
   for (const origin of expanded) {
     if (!document.head.querySelector(`link[rel="dns-prefetch"][href="${origin}"]`)) {
       const dns = document.createElement("link");
@@ -131,28 +163,37 @@ export function preconnectEmbedOrigins(origins: readonly string[]): void {
       document.head.appendChild(dns);
     }
 
+    const lastPre = preconnectTimestamps.get(origin) || 0;
+    const existingPre = document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`);
+    if (existingPre && now - lastPre >= PRECONNECT_STALE_MS) {
+      try {
+        existingPre.remove();
+      } catch {}
+    }
+
     if (!document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)) {
       const pre = document.createElement("link");
       pre.rel = "preconnect";
       pre.href = origin;
       document.head.appendChild(pre);
+      preconnectTimestamps.set(origin, now);
     }
   }
 }
 
 /**
- * Single, strictly abortable reachability probe for an embed origin.
+ * Single, strictly abortable client-side reachability & socket warmup probe for an embed origin.
  *
- * Uses HEAD /favicon.ico in `no-cors` mode:
- * - Transfers near-zero bytes and triggers zero X-Frame-Options errors.
- * - Resolves ("reachable") for ANY HTTP response (200, 301, 302, 403, 404, 500).
+ * Uses GET / in `no-cors` mode (instead of HEAD /favicon.ico, avoiding 404 console noise and WAF HEAD blocks):
+ * - Opens/reuses a real HTTP/2 or HTTP/3 TLS session to the embed origin (and any redirect companion).
+ * - Resolves ("reachable") as soon as response headers arrive for ANY HTTP response.
  * - Rejects with TypeError ("unreachable") ONLY on real DNS / TCP / TLS / offline / blocked failures.
  * - Distinguishes "timeout" (slow connection) and "aborted" (caller switched sources)
  *   from genuine "unreachable" failures so slow networks are never falsely marked broken.
  */
 export async function probeOriginReachability(
   url: string,
-  options?: { signal?: AbortSignal; timeoutMs?: number }
+  options?: { signal?: AbortSignal; timeoutMs?: number; force?: boolean }
 ): Promise<OriginProbeResult> {
   if (typeof fetch === "undefined") return "reachable";
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -167,7 +208,11 @@ export async function probeOriginReachability(
   const externalSignal = options?.signal;
   if (externalSignal?.aborted) return "aborted";
 
-  const timeoutMs = options?.timeoutMs ?? 8000;
+  if (!options?.force && isOriginWarmed(origin)) {
+    return "reachable";
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 6500;
   const controller = new AbortController();
   let timedOut = false;
 
@@ -182,13 +227,27 @@ export async function probeOriginReachability(
   }, timeoutMs);
 
   try {
-    await fetch(`${origin}/favicon.ico`, {
-      method: "HEAD",
-      mode: "no-cors",
-      cache: "no-store",
-      referrerPolicy: "origin",
-      signal: controller.signal,
-    });
+    const companions = COMPANION_ORIGINS[origin] || [];
+    await Promise.all([
+      fetch(`${origin}/`, {
+        method: "GET",
+        mode: "no-cors",
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        signal: controller.signal,
+      }),
+      ...companions.map((comp) =>
+        fetch(`${comp}/`, {
+          method: "GET",
+          mode: "no-cors",
+          credentials: "omit",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+          signal: controller.signal,
+        }).catch(() => undefined)
+      ),
+    ]);
     reachableCache.set(origin, Date.now());
     return "reachable";
   } catch {
@@ -202,6 +261,77 @@ export async function probeOriginReachability(
       externalSignal.removeEventListener("abort", onExternalAbort);
     }
   }
+}
+
+/**
+ * Verifies actual HTTP health of an embed URL via our same-origin allowlisted edge endpoint
+ * (`/api/stream/health?url=...`) so cross-origin 502/503/522/404 white error pages and
+ * X-Frame-Options blocks are detected accurately without CORS limitations.
+ * Returns `null` if aborted or if our own health endpoint couldn't be reached.
+ */
+export async function verifyEmbedUrlHealth(
+  url: string,
+  options?: { signal?: AbortSignal; force?: boolean }
+): Promise<EmbedHealthVerifyResult | null> {
+  if (!url || typeof fetch === "undefined") return null;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+  if (options?.signal?.aborted) return null;
+
+  if (!options?.force) {
+    const cached = edgeHealthCache.get(url);
+    if (cached && Date.now() - cached.ts < EDGE_HEALTH_TTL_MS) {
+      return cached.data;
+    }
+  }
+
+  let shared = !options?.force ? inflightEdgeProbes.get(url) : undefined;
+  if (!shared) {
+    shared = (async (): Promise<EmbedHealthVerifyResult | null> => {
+      try {
+        const endpoint = `/api/stream/health?url=${encodeURIComponent(url)}${
+          options?.force ? `&t=${Date.now()}` : ""
+        }`;
+        const res = await fetch(endpoint, {
+          method: "GET",
+          cache: options?.force ? "no-store" : "default",
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (json?.success && json?.data && typeof json.data.healthy === "boolean") {
+          const result = json.data as EmbedHealthVerifyResult;
+          if (result.healthy) {
+            edgeHealthCache.set(url, { ts: Date.now(), data: result });
+          }
+          return result;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        inflightEdgeProbes.delete(url);
+      }
+    })();
+    inflightEdgeProbes.set(url, shared);
+  }
+
+  if (!options?.signal) {
+    return shared;
+  }
+
+  return new Promise<EmbedHealthVerifyResult | null>((resolve) => {
+    const sig = options.signal!;
+    if (sig.aborted) {
+      resolve(null);
+      return;
+    }
+    const onAbort = () => resolve(null);
+    sig.addEventListener("abort", onAbort, { once: true });
+    shared!.then((val) => {
+      sig.removeEventListener("abort", onAbort);
+      resolve(sig.aborted ? null : val);
+    });
+  });
 }
 
 /**

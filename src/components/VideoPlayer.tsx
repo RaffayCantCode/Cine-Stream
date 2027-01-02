@@ -22,6 +22,7 @@ import { StreamingSource, getStreamingSources } from "@/lib/streaming-fetch";
 import {
   fetchSourceConfig,
   orderMovieSources,
+  peekCachedSourceConfig,
   SOURCE_TAG_LABELS,
   TAG_STYLES,
   type SourceTag,
@@ -82,6 +83,10 @@ export function VideoPlayer({
 
   useEffect(() => {
     let active = true;
+    const cached = peekCachedSourceConfig();
+    if (cached?.movie) {
+      setSourceConfig(cached.movie);
+    }
     fetchSourceConfig().then((cfg) => {
       if (active) setSourceConfig(cfg.movie);
     });
@@ -166,10 +171,16 @@ export function VideoPlayer({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sourcesMenuRef = useRef<HTMLDivElement>(null);
 
-  // Lightweight DNS + preconnect hints only (zero hidden iframes, zero bandwidth flood)
+  // Lightweight DNS + preconnect hints (refreshes sockets on mount & whenever Sources menu opens)
   useEffect(() => {
     preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
   }, []);
+
+  useEffect(() => {
+    if (showSources) {
+      preconnectEmbedOrigins(MOVIE_TV_EMBED_ORIGINS);
+    }
+  }, [showSources]);
 
   // Shared race-free iframe connection lifecycle (zero false-alarm disconnects)
   const sourceKey = `${type}:${id}:${season ?? 0}:${episode ?? 0}:${currentSource?.type ?? "none"}:${switchNonce}`;
@@ -267,6 +278,30 @@ export function VideoPlayer({
             onVideoEnd();
           }
           return;
+        }
+      }
+
+      if (parsedMsg.type === "PLAYER_EVENT" && parsedMsg.data && typeof parsedMsg.data === "object") {
+        const pEvt = String(parsedMsg.data.event || "");
+        const curT =
+          typeof parsedMsg.data.currentTime === "number" ? parsedMsg.data.currentTime : null;
+        if (pEvt === "play" || pEvt === "playing" || pEvt === "seeked" || pEvt === "loadedmetadata") {
+          connection.reportPlaybackActive();
+        }
+        if (pEvt === "timeupdate" && curT !== null) {
+          if (curT > 0.5) connection.reportPlaybackActive();
+          if (onProgress) onProgress(curT);
+        }
+        if (pEvt === "ended") {
+          if (onVideoEnd && !autoPlayTriggeredRef.current) {
+            autoPlayTriggeredRef.current = true;
+            onVideoEnd();
+          }
+        }
+        if (pEvt === "error") {
+          connection.reportPlaybackWarning(
+            `${currentSource?.name || "This source"} encountered a playback interruption.`
+          );
         }
       }
 
@@ -609,7 +644,11 @@ export function VideoPlayer({
                 width="100%"
                 height="100%"
                 frameBorder={0}
-                className="w-full h-full border-0"
+                className="w-full h-full border-0 bg-black"
+                style={{
+                  backgroundColor: "#000000",
+                  colorScheme: "normal",
+                }}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
@@ -620,7 +659,7 @@ export function VideoPlayer({
             ) : null}
 
             {connection.isOverlayVisible && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#050508]/95 backdrop-blur-xs pointer-events-none z-10 transition-opacity duration-300">
                 <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...

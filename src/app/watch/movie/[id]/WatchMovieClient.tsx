@@ -7,7 +7,7 @@ import { useSession } from "next-auth/react";
 import { CinemaPlayer, type CinemaPlayerMetadata } from "@/components/player/CinemaPlayer";
 import { ServerOption } from "@/components/player/ServerSelectorModal";
 import { getStreamingSources, StreamingSource } from "@/lib/streaming-fetch";
-import { fetchSourceConfig, orderMovieSources, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
+import { fetchSourceConfig, orderMovieSources, peekCachedSourceConfig, type SourceTag, type SourceConfigEntry, type SourceCategory } from "@/lib/streaming-config";
 import { fetchJson } from "@/lib/utils";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { declarePageReady } from "@/lib/pageLoad";
@@ -42,6 +42,10 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
   const [sourceConfig, setSourceConfig] = useState<SourceConfigEntry[] | null>(null);
 
   useEffect(() => {
+    const cached = peekCachedSourceConfig();
+    if (cached?.movie) {
+      setSourceConfig(cached.movie);
+    }
     fetchSourceConfig().then((cfg) => {
       if (cfg?.movie) setSourceConfig(cfg.movie);
     });
@@ -119,29 +123,43 @@ export default function WatchMovieClient({ movieId }: { movieId: number }) {
       } catch {}
       const savedSource = sessionStorage.getItem(`cinestream_movie_source_${movieId}`);
 
+      const effectiveConfig = sourceConfig ?? peekCachedSourceConfig()?.movie ?? null;
+      const effectiveSources = effectiveConfig
+        ? orderMovieSources(getStreamingSources("movie", movieId), effectiveConfig)
+        : sources;
+
       let selected: StreamingSource | undefined;
       if (sourceParam) {
-        selected = sources.find((s) => s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
+        selected = effectiveSources.find(
+          (s) => s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase()
+        );
         if (!selected) {
           const num = parseInt(sourceParam, 10);
-          if (!isNaN(num) && num >= 1 && num <= sources.length) {
-            selected = sources[num - 1];
+          if (!isNaN(num) && num >= 1 && num <= effectiveSources.length) {
+            selected = effectiveSources[num - 1];
           }
         }
       }
 
       if (!selected && savedSource) {
-        selected = sources.find((s) => s.type === savedSource);
+        selected = effectiveSources.find((s) => s.type === savedSource);
         if (!selected) {
           const num = parseInt(savedSource, 10);
-          if (!isNaN(num) && num >= 1 && num <= sources.length) {
-            selected = sources[num - 1];
+          if (!isNaN(num) && num >= 1 && num <= effectiveSources.length) {
+            selected = effectiveSources[num - 1];
           }
         }
       }
 
       if (!selected) {
-        selected = sources[0];
+        selected =
+          effectiveSources.find((s) => s.tag !== "not_working") || effectiveSources[0];
+      }
+
+      // Lock in the initially resolved provider type so background config revalidation
+      // never tears down an already-connecting stream mid-handshake (unless flagged not_working).
+      if (selected && !userSelectedTypeRef.current && selected.tag !== "not_working") {
+        userSelectedTypeRef.current = selected.type;
       }
 
       setActiveSource((prev) =>

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   fetchSourceConfig,
+  peekCachedSourceConfig,
   SOURCE_TAG_LABELS,
   TAG_STYLES,
   type SourceTag,
@@ -124,6 +125,10 @@ export function AnimePlayer({
 
   useEffect(() => {
     let active = true;
+    const cached = peekCachedSourceConfig();
+    if (cached?.anime) {
+      setProviderConfig(cached.anime);
+    }
     fetchSourceConfig().then((cfg) => {
       if (active) setProviderConfig(cfg.anime);
     });
@@ -261,10 +266,16 @@ export function AnimePlayer({
     ]
   );
 
-  // Lightweight DNS + preconnect hints only (zero hidden iframes, zero bandwidth flood)
+  // Lightweight DNS + preconnect hints (refreshes sockets on mount & when Sources menu opens)
   useEffect(() => {
     preconnectEmbedOrigins(ANIME_EMBED_ORIGINS);
   }, []);
+
+  useEffect(() => {
+    if (showSources) {
+      preconnectEmbedOrigins(ANIME_EMBED_ORIGINS);
+    }
+  }, [showSources]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -830,7 +841,11 @@ export function AnimePlayer({
                 key={connection.iframeKey}
                 ref={iframeRef}
                 src={connection.activeUrl}
-                className="w-full h-full border-0"
+                className="w-full h-full border-0 bg-black"
+                style={{
+                  backgroundColor: "#000000",
+                  colorScheme: "normal",
+                }}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
                 allowFullScreen={true}
                 referrerPolicy="origin"
@@ -841,7 +856,7 @@ export function AnimePlayer({
             ) : null}
 
             {connection.isOverlayVisible && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#050508]/95 backdrop-blur-xs pointer-events-none z-10 transition-opacity duration-300">
                 <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...

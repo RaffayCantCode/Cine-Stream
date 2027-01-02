@@ -10,7 +10,7 @@ import { ServerOption } from "@/components/player/ServerSelectorModal";
 import { DrawerSeason } from "@/components/player/EpisodeDrawer";
 import { NativeHlsPlayer } from "@/components/player/NativeHlsPlayer";
 import { usePageContentReady, declarePageReady } from "@/lib/pageLoad";
-import { fetchSourceConfig, SOURCE_TAG_LABELS, type SourceConfigEntry, type SourceTag, type SourceCategory } from "@/lib/streaming-config";
+import { fetchSourceConfig, peekCachedSourceConfig, SOURCE_TAG_LABELS, type SourceConfigEntry, type SourceTag, type SourceCategory } from "@/lib/streaming-config";
 import type { SeasonInfo } from "@/lib/anime-fetch";
 import { markEpisodesWatchedUpTo, getSiteSettings } from "@/lib/user-settings";
 import { isEpisodeUpcoming } from "@/lib/episode-availability";
@@ -82,6 +82,10 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
   // Load and listen to streaming source configuration
   useEffect(() => {
+    const cached = peekCachedSourceConfig();
+    if (cached?.anime) {
+      setSourceConfig(cached.anime);
+    }
     fetchSourceConfig().then((cfg) => {
       if (cfg?.anime) setSourceConfig(cfg.anime);
     });
@@ -103,37 +107,45 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
     };
   }, []);
 
-  const servers: ServerOption[] = useMemo(() => {
-    if (!sourceConfig || sourceConfig.length === 0) return DEFAULT_ANIME_SERVERS;
+  const buildOrderedAnimeServers = useCallback(
+    (cfg: SourceConfigEntry[] | null | undefined): ServerOption[] => {
+      if (!cfg || cfg.length === 0) return DEFAULT_ANIME_SERVERS;
 
-    const byKey = new Map(DEFAULT_ANIME_SERVERS.map((s) => [s.key, s]));
-    const ordered: ServerOption[] = [];
+      const byKey = new Map(DEFAULT_ANIME_SERVERS.map((s) => [s.key, s]));
+      const ordered: ServerOption[] = [];
 
-    sourceConfig.forEach((entry, idx) => {
-      const base = byKey.get(entry.key);
-      const tag = entry.tag as SourceTag;
-      const quality = SOURCE_TAG_LABELS[tag] || "Best";
-      if (base) {
-        ordered.push({ ...base, name: `Source ${idx + 1}`, quality, tag });
-      } else {
-        ordered.push({
-          key: entry.key,
-          name: `Source ${idx + 1}`,
-          type: entry.key,
-          quality,
-          tag,
-        });
-      }
-    });
+      cfg.forEach((entry, idx) => {
+        const base = byKey.get(entry.key);
+        const tag = entry.tag as SourceTag;
+        const quality = SOURCE_TAG_LABELS[tag] || "Best";
+        if (base) {
+          ordered.push({ ...base, name: `Source ${idx + 1}`, quality, tag });
+        } else {
+          ordered.push({
+            key: entry.key,
+            name: `Source ${idx + 1}`,
+            type: entry.key,
+            quality,
+            tag,
+          });
+        }
+      });
 
-    DEFAULT_ANIME_SERVERS.forEach((s) => {
-      if (!ordered.some((o) => o.key === s.key)) {
-        ordered.push({ ...s, name: `Source ${ordered.length + 1}` });
-      }
-    });
+      DEFAULT_ANIME_SERVERS.forEach((s) => {
+        if (!ordered.some((o) => o.key === s.key)) {
+          ordered.push({ ...s, name: `Source ${ordered.length + 1}` });
+        }
+      });
 
-    return ordered;
-  }, [sourceConfig]);
+      return ordered;
+    },
+    []
+  );
+
+  const servers: ServerOption[] = useMemo(
+    () => buildOrderedAnimeServers(sourceConfig),
+    [sourceConfig, buildOrderedAnimeServers]
+  );
 
   const [forcedSource, setForcedSource] = useState<string>("animeplay");
   const [sourceResolved, setSourceResolved] = useState(false);
@@ -148,10 +160,13 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
 
   // Restore current/preferred source from URL query param or sessionStorage (scoped to animeId)
   useEffect(() => {
-    if (typeof window !== "undefined" && servers.length > 0) {
+    const effectiveServers = buildOrderedAnimeServers(
+      sourceConfig ?? peekCachedSourceConfig()?.anime ?? null
+    );
+    if (typeof window !== "undefined" && effectiveServers.length > 0) {
       // Preserve explicit user choice even when async sourceConfig arrives and re-computes `servers`
       if (userSelectedKeyRef.current) {
-        const pinned = servers.find((s) => s.key === userSelectedKeyRef.current);
+        const pinned = effectiveServers.find((s) => s.key === userSelectedKeyRef.current);
         if (pinned) {
           setForcedSource((prev) => (prev === pinned.key ? prev : pinned.key));
           setSourceResolved(true);
@@ -177,34 +192,44 @@ export default function WatchAnimeClient({ animeId, episodeNumber }: WatchAnimeC
       let resolvedKey: string | undefined;
 
       if (sourceParam) {
-        const match = servers.find((s) => s.key === sourceParam || s.type === sourceParam || s.name.toLowerCase() === sourceParam.toLowerCase());
+        const match = effectiveServers.find(
+          (s) =>
+            s.key === sourceParam ||
+            s.type === sourceParam ||
+            s.name.toLowerCase() === sourceParam.toLowerCase()
+        );
         if (match) {
           resolvedKey = match.key;
         } else {
           const num = parseInt(sourceParam, 10);
-          if (!isNaN(num) && num >= 1 && num <= servers.length) {
-            resolvedKey = servers[num - 1].key;
+          if (!isNaN(num) && num >= 1 && num <= effectiveServers.length) {
+            resolvedKey = effectiveServers[num - 1].key;
           }
         }
       }
 
       if (!resolvedKey && savedSource) {
-        const match = servers.find((s) => s.key === savedSource || s.type === savedSource);
+        const match = effectiveServers.find((s) => s.key === savedSource || s.type === savedSource);
         if (match) {
           resolvedKey = match.key;
         } else {
           const num = parseInt(savedSource, 10);
-          if (!isNaN(num) && num >= 1 && num <= servers.length) {
-            resolvedKey = servers[num - 1].key;
+          if (!isNaN(num) && num >= 1 && num <= effectiveServers.length) {
+            resolvedKey = effectiveServers[num - 1].key;
           }
         }
       }
 
-      const activeKey = resolvedKey || servers[0].key;
+      const defaultServer =
+        effectiveServers.find((s) => s.tag !== "not_working") || effectiveServers[0];
+      const activeKey = resolvedKey || defaultServer.key;
+      if (activeKey && !userSelectedKeyRef.current && defaultServer.tag !== "not_working") {
+        userSelectedKeyRef.current = activeKey;
+      }
       setForcedSource((prev) => (prev === activeKey ? prev : activeKey));
       setSourceResolved(true);
     }
-  }, [servers, animeId]);
+  }, [servers, sourceConfig, animeId, buildOrderedAnimeServers]);
 
   const handleSelectServer = useCallback((srvKey: string) => {
     userSelectedKeyRef.current = srvKey;

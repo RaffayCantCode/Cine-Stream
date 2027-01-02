@@ -94,12 +94,13 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://www.vidy.st" />
         <link rel="dns-prefetch" href="https://vidora.ac" />
         <link rel="dns-prefetch" href="https://vidarium.st" />
+        <link rel="dns-prefetch" href="https://player.vidgold.net" />
+        <link rel="dns-prefetch" href="https://player.cinezo.live" />
         <link rel="dns-prefetch" href="https://embedmaster.link" />
         <link rel="dns-prefetch" href="https://embdmstrplayer.com" />
-        <link rel="dns-prefetch" href="https://player.cinezo.live" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
         <link rel="dns-prefetch" href="https://vidnest.fun" />
-        <link rel="dns-prefetch" href="https://vidsrc.sh" />
+        <link rel="dns-prefetch" href="https://vidnest.org" />
         <link rel="dns-prefetch" href="https://bingr.st" />
         {/* Local development must not be controlled by the production SW.
             Dev chunks keep stable URLs, so a cache-first worker would serve

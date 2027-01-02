@@ -801,6 +801,41 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           );
         }
       }
+
+      // VidGold / CineZo / Vidora / VidLink standard PLAYER_EVENT bridge
+      if (data.type === "PLAYER_EVENT" && data.data && typeof data.data === "object") {
+        const pEvt = String(data.data.event || "");
+        const curT =
+          typeof data.data.currentTime === "number" ? data.data.currentTime : null;
+        const durT =
+          typeof data.data.duration === "number" && data.data.duration > 0
+            ? data.data.duration
+            : embedDurationRef.current;
+
+        if (durT > 0) {
+          embedDurationRef.current = durT;
+        }
+        if (pEvt === "play" || pEvt === "playing" || pEvt === "seeked" || pEvt === "loadedmetadata") {
+          hasEmbedBootedRef.current = true;
+          connection.reportPlaybackActive();
+        }
+        if (pEvt === "timeupdate" && curT !== null) {
+          if (curT > 0.5) {
+            hasEmbedBootedRef.current = true;
+            connection.reportPlaybackActive();
+          }
+          lastEmbedTimeRef.current = curT;
+          if (onProgress) onProgress(curT, durT);
+        }
+        if (pEvt === "ended" && mediaType !== "movie") {
+          if (onEnded) onEnded();
+        }
+        if (pEvt === "error") {
+          connection.reportPlaybackWarning(
+            `${sourceName || "This source"} encountered a playback interruption.`
+          );
+        }
+      }
     };
 
     window.addEventListener("message", handleEmbedMessage);
@@ -945,13 +980,15 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
                 width="100%"
                 height="100%"
                 frameBorder={0}
-                className="w-full h-full border-0 block pointer-events-auto"
+                className="w-full h-full border-0 block bg-black pointer-events-auto"
                 style={{
                   width: "100%",
                   height: "100%",
                   minWidth: "100%",
                   minHeight: "100%",
                   border: 0,
+                  backgroundColor: "#000000",
+                  colorScheme: "normal",
                 }}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen *; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
@@ -962,9 +999,9 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
               />
             ) : null}
 
-            {/* Brief Non-Blocking Connecting State (auto-reveals after ~1.8s or onLoad) */}
+            {/* Opaque Dark Cinema Connecting Curtain (prevents white subdocument flashes & broken error frames) */}
             {showLoadingOverlay && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px] pointer-events-none z-10 transition-opacity duration-300">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#050508]/95 backdrop-blur-xs pointer-events-none z-10 transition-opacity duration-300">
                 <div className="w-9 h-9 rounded-full border-2 border-primary border-t-transparent animate-spin" />
                 <span className="text-[11px] font-bold uppercase tracking-widest text-white/75">
                   Connecting to stream...
