@@ -305,6 +305,20 @@ export function VideoPlayer({
         }
       }
 
+      if (parsedMsg.type === "ready" || parsedMsg.type === "play" || parsedMsg.type === "timeupdate") {
+        // VidBolt events
+        if (parsedMsg.type !== "timeupdate" || (typeof parsedMsg.time === "number" && parsedMsg.time > 0)) {
+          connection.reportPlaybackActive();
+        }
+        if (parsedMsg.type === "timeupdate" && typeof parsedMsg.time === "number" && onProgress) {
+          onProgress(parsedMsg.time);
+        }
+      }
+      if (parsedMsg.type === "ended" && onVideoEnd && !autoPlayTriggeredRef.current) {
+        autoPlayTriggeredRef.current = true;
+        onVideoEnd();
+      }
+
       if (parsedMsg.type === "vidarium") {
         const vEvt = String(parsedMsg.event || "");
         if (vEvt === "ready" || vEvt === "play" || vEvt === "seeked") {

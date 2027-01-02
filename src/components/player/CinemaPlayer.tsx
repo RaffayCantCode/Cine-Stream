@@ -776,7 +776,8 @@ export function CinemaPlayer({
         evtType === "video.next" ||
         evtType === "MEDIA_ENDED" ||
         (data.type === "PLAYER_EVENT" && data.data?.event === "ended") ||
-        (data.type === "vidarium" && data.event === "ended")
+        (data.type === "vidarium" && data.event === "ended") ||
+        data.type === "ended"
       ) {
         advanceToNext(evtType === "video.next");
       }

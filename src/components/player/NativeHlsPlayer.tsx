@@ -837,6 +837,34 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         }
       }
 
+      // VidBolt events ({ type: "ready" | "play" | "timeupdate" | "durationchange" | "ended", time, duration })
+      if (
+        data.type === "ready" ||
+        data.type === "play" ||
+        data.type === "timeupdate" ||
+        data.type === "durationchange" ||
+        data.type === "ended"
+      ) {
+        if (data.type === "durationchange" && typeof data.duration === "number" && data.duration > 0) {
+          embedDurationRef.current = data.duration;
+        }
+        if (data.type === "ready" || data.type === "play") {
+          hasEmbedBootedRef.current = true;
+          connection.reportPlaybackActive();
+        }
+        if (data.type === "timeupdate" && typeof data.time === "number") {
+          if (data.time > 0) {
+            hasEmbedBootedRef.current = true;
+            connection.reportPlaybackActive();
+          }
+          lastEmbedTimeRef.current = data.time;
+          if (onProgress) onProgress(data.time, embedDurationRef.current);
+        }
+        if (data.type === "ended" && mediaType !== "movie") {
+          if (onEnded) onEnded();
+        }
+      }
+
       // Vidarium official Events API ({ type: "vidarium", event: "ready" | "play" | "time" | "ended" | "error", ... })
       if (data.type === "vidarium") {
         const vEvt = String(data.event || "");

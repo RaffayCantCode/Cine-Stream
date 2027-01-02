@@ -34,19 +34,19 @@ const STREAMING_APIS: StreamingAPIConfig[] = [
   },
   {
     name: "Source 4",
-    baseUrl: "https://player.vidgold.net",
-    type: "vidgold",
-    quality: "Good",
-    supportsNativeFullscreen: true,
-    healthCheckUrl: "https://player.vidgold.net",
-  },
-  {
-    name: "Source 5",
     baseUrl: "https://vidarium.st",
     type: "vidarium",
     quality: "Good",
     supportsNativeFullscreen: true,
     healthCheckUrl: "https://vidarium.st",
+  },
+  {
+    name: "Source 5",
+    baseUrl: "https://vidbolt.xyz",
+    type: "vidbolt",
+    quality: "Good",
+    supportsNativeFullscreen: true,
+    healthCheckUrl: "https://vidbolt.xyz",
   },
   {
     name: "Source 6",
@@ -141,8 +141,9 @@ function buildEmbedUrl(
       return `${api.baseUrl}/watch/tv/${id}/${season ?? 1}/${episode ?? 1}`;
 
     case "vidbolt":
-      if (type === "movie") return `${api.baseUrl}/embed/movie/${id}`;
-      return `${api.baseUrl}/embed/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisodeButton=false&episodesButton=false`;
+      // Official format: /movie/{tmdb} and /tv/{tmdb}/{s}/{e}. Hide the in-player Episodes + Next Episode buttons.
+      if (type === "movie") return `${api.baseUrl}/movie/${id}`;
+      return `${api.baseUrl}/tv/${id}/${season ?? 1}/${episode ?? 1}?nextEpisodeButton=false&episodesButton=false`;
 
     case "vidlink":
       if (type === "movie") return `${api.baseUrl}/movie/${id}`;
@@ -203,8 +204,8 @@ export function getStreamingSources(
     vidy: "best",
     vidora: "best",
     cinezo: "good",
-    vidgold: "good",
     vidarium: "good",
+    vidbolt: "good",
     embedmaster: "good",
   };
   return STREAMING_APIS.map((api) => ({
