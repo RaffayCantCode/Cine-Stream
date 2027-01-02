@@ -775,11 +775,12 @@ export function CinemaPlayer({
         evtType === "video.ended" ||
         evtType === "video.next" ||
         evtType === "MEDIA_ENDED" ||
-        (data.type === "PLAYER_EVENT" && data.data?.event === "ended") ||
+        evtType === "NEXT_EPISODE" ||
+        (data.type === "PLAYER_EVENT" && (data.data?.event === "ended" || data.data?.player_status === "completed")) ||
         (data.type === "vidarium" && data.event === "ended") ||
         data.type === "ended"
       ) {
-        advanceToNext(evtType === "video.next");
+        advanceToNext(evtType === "video.next" || evtType === "NEXT_EPISODE");
       }
     };
 

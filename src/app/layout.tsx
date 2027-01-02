@@ -99,9 +99,10 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://embedmaster.link" />
         <link rel="dns-prefetch" href="https://embdmstrplayer.com" />
         <link rel="dns-prefetch" href="https://megaplay.buzz" />
-        <link rel="dns-prefetch" href="https://vidnest.fun" />
-        <link rel="dns-prefetch" href="https://vidnest.org" />
-        <link rel="dns-prefetch" href="https://bingr.st" />
+        <link rel="dns-prefetch" href="https://novuscloud.buzz" />
+        <link rel="dns-prefetch" href="https://player.yenime.net" />
+        <link rel="dns-prefetch" href="https://anisrc.ru" />
+        <link rel="dns-prefetch" href="https://justplay.boo" />
         {/* Local development must not be controlled by the production SW.
             Dev chunks keep stable URLs, so a cache-first worker would serve
             stale code after every rebuild. */}

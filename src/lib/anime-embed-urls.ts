@@ -90,6 +90,57 @@ export function buildAnimeEmbedUrls({
       break;
     }
 
+    case "novuscloud": {
+      if (effectiveMal) {
+        candidates.push(`https://novuscloud.buzz/embed/mal/${effectiveMal}/${episode}/sub?k=1`);
+      }
+      if (primaryId) {
+        candidates.push(`https://novuscloud.buzz/embed/ani/${primaryId}/${episode}/sub?k=1`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://novuscloud.buzz/embed/mal/${effectiveMal}/${episode}/dub?k=1`);
+      } else if (primaryId) {
+        candidates.push(`https://novuscloud.buzz/embed/ani/${primaryId}/${episode}/dub?k=1`);
+      }
+      break;
+    }
+
+    case "anisrc": {
+      if (primaryId) {
+        candidates.push(`https://anisrc.ru/embed/anime/${primaryId}/${episode}?autonext=0`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://anisrc.ru/embed/anime/mal${effectiveMal}/${episode}?autonext=0`);
+      }
+      if (primaryId) {
+        candidates.push(`https://anisrc.ru/embed/anime/${primaryId}/${episode}-dub?autonext=0`);
+      }
+      break;
+    }
+
+    case "justplay": {
+      if (primaryId) {
+        candidates.push(`https://justplay.boo/embed/?ani=${primaryId}&ep=${episode}&lang=sub&autoskip=0`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://justplay.boo/embed/?mal=${effectiveMal}&ep=${episode}&lang=sub&autoskip=0`);
+      }
+      if (primaryId) {
+        candidates.push(`https://justplay.boo/embed/?ani=${primaryId}&ep=${episode}&lang=sub&provider=pahe&autoskip=0`);
+      }
+      break;
+    }
+
+    case "yenime": {
+      if (primaryId) {
+        candidates.push(`https://player.yenime.net/anime/ani/${primaryId}/${episode}`);
+      }
+      if (effectiveMal) {
+        candidates.push(`https://player.yenime.net/anime/mal/${effectiveMal}/${episode}`);
+      }
+      break;
+    }
+
     case "vidora": {
       if (effectiveMal) {
         candidates.push(
@@ -137,7 +188,7 @@ export function buildAnimeEmbedUrls({
         ];
       } else if (primaryId) {
         candidates = [
-          `https://vidnest.fun/animepahe/${primaryId}/${episode}/sub?nextepisode=hide&prevepisode=hide`,
+          `https://novuscloud.buzz/embed/ani/${primaryId}/${episode}/sub?k=1`,
         ];
       }
       break;

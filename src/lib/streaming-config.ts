@@ -45,7 +45,7 @@ export interface SourceConfigEntry {
 
 // Default source order for anime (movies/TV order is derived from STREAMING_APIS
 // in streaming-fetch.ts via getDefaultMovieOrder). Keep in sync with the
-export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "vidora", "bingr", "vidnest", "animepahe", "embedmaster"];
+export const ANIME_SOURCE_KEYS: string[] = ["animeplay", "novuscloud", "yenime", "anisrc", "justplay", "embedmaster"];
 
 export const MOVIE_SOURCE_KEYS: string[] = getDefaultMovieOrder();
 
@@ -62,11 +62,11 @@ export const DEFAULT_TAGS: Record<SourceCategory, Record<string, SourceTag>> = {
   },
   anime: {
     animeplay: "recommended",
-    vidora: "best",
-    bingr: "good",
-    vidnest: "best",
-    animepahe: "good",
-    embedmaster: "good",
+    novuscloud: "best",
+    yenime: "best",
+    anisrc: "good",
+    justplay: "good",
+    embedmaster: "backup",
   },
 };
 
@@ -106,8 +106,13 @@ export function resolveSourceConfig(
       });
     }
   } else if (category === "anime") {
-    if (!byKey.has("vidora") || !byKey.has("bingr")) {
-      // Legacy DB rows missing Vidora or Bingr — adopt new 6-source defaults cleanly
+    if (
+      !byKey.has("novuscloud") ||
+      !byKey.has("anisrc") ||
+      !byKey.has("justplay") ||
+      !byKey.has("yenime")
+    ) {
+      // Legacy DB rows predating dedicated anime sources — adopt new 6-source defaults cleanly
       entries.forEach((entry, idx) => {
         entry.position = idx;
         entry.tag = defaults[entry.key] ?? entry.tag;
@@ -163,7 +168,7 @@ export function orderMovieSources(
 }
 
 // Client-side fetch with persistent localStorage cache + in-flight deduplication to save Worker quotas.
-const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v12";
+const SOURCE_CONFIG_STORAGE_KEY = "cs_stream_sources_v14";
 const SOURCE_CONFIG_TTL_MS = 2 * 60_000; // 2 minutes fresh TTL so admin source changes propagate quickly
 const SOURCE_CONFIG_STALE_MAX_MS = 24 * 60 * 60_000; // 24h stale-while-revalidate window for instant 0ms mount resolution
 let fetchCache: { ts: number; data: Record<SourceCategory, SourceConfigEntry[]> } | null = null;

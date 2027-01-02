@@ -802,14 +802,26 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
         }
       }
 
-      // VidGold / CineZo / Vidora / VidLink standard PLAYER_EVENT bridge
+      // NovusCloud episode end event
+      if (data.type === "NEXT_EPISODE" && mediaType !== "movie") {
+        if (onEnded) onEnded();
+        return;
+      }
+
+      // VidGold / CineZo / Vidora / VidLink / Yenime / AniSrc standard PLAYER_EVENT bridge
       if (data.type === "PLAYER_EVENT" && data.data && typeof data.data === "object") {
-        const pEvt = String(data.data.event || "");
+        const pEvt = String(data.data.event || data.data.player_status || "");
         const curT =
-          typeof data.data.currentTime === "number" ? data.data.currentTime : null;
+          typeof data.data.currentTime === "number"
+            ? data.data.currentTime
+            : typeof data.data.player_progress === "number"
+            ? data.data.player_progress
+            : null;
         const durT =
           typeof data.data.duration === "number" && data.data.duration > 0
             ? data.data.duration
+            : typeof data.data.player_duration === "number" && data.data.player_duration > 0
+            ? data.data.player_duration
             : embedDurationRef.current;
 
         if (durT > 0) {
@@ -819,7 +831,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           hasEmbedBootedRef.current = true;
           connection.reportPlaybackActive();
         }
-        if (pEvt === "timeupdate" && curT !== null) {
+        if ((pEvt === "timeupdate" || pEvt === "playing") && curT !== null) {
           if (curT > 0.5) {
             hasEmbedBootedRef.current = true;
             connection.reportPlaybackActive();
@@ -827,7 +839,7 @@ export const NativeHlsPlayer = memo(function NativeHlsPlayer({
           lastEmbedTimeRef.current = curT;
           if (onProgress) onProgress(curT, durT);
         }
-        if (pEvt === "ended" && mediaType !== "movie") {
+        if ((pEvt === "ended" || pEvt === "completed") && mediaType !== "movie") {
           if (onEnded) onEnded();
         }
         if (pEvt === "error") {

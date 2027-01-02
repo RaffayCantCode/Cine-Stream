@@ -36,6 +36,10 @@ interface ProviderSource {
   name: string;
   provider:
     | "animeplay"
+    | "novuscloud"
+    | "anisrc"
+    | "justplay"
+    | "yenime"
     | "vidora"
     | "vidnest"
     | "embedmaster"
@@ -79,11 +83,11 @@ interface AnimePlayerProps {
 
 const PROVIDERS: ProviderSource[] = [
   { name: "Source 1", provider: "animeplay", color: "from-[#4B5694]/30 to-[#7288AE]/20", quality: "recommended" },
-  { name: "Source 2", provider: "vidora", color: "from-[#8b5cf6]/30 to-[#a78bfa]/20", quality: "best" },
-  { name: "Source 3", provider: "bingr", color: "from-[#f59e0b]/30 to-[#fbbf24]/20", quality: "good" },
-  { name: "Source 4", provider: "vidnest", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "best" },
-  { name: "Source 5", provider: "animepahe", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "good" },
-  { name: "Source 6", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "good" },
+  { name: "Source 2", provider: "novuscloud", color: "from-[#8b5cf6]/30 to-[#a78bfa]/20", quality: "best" },
+  { name: "Source 3", provider: "yenime", color: "from-[#6366f1]/30 to-[#818cf8]/20", quality: "best" },
+  { name: "Source 4", provider: "anisrc", color: "from-[#f59e0b]/30 to-[#fbbf24]/20", quality: "good" },
+  { name: "Source 5", provider: "justplay", color: "from-[#e63946]/30 to-[#ff6b6b]/20", quality: "good" },
+  { name: "Source 6", provider: "embedmaster", color: "from-[#10b981]/30 to-[#34d399]/20", quality: "backup" },
 ];
 
 const QUALITY_STYLES: Record<string, string> = {
@@ -446,6 +450,39 @@ export function AnimePlayer({
               autoPlayTriggeredRef.current = true;
               onAutoNext();
             }
+          }
+        }
+      }
+
+      // NovusCloud episode end event
+      if (data.type === "NEXT_EPISODE") {
+        if (onAutoNext && !autoPlayTriggeredRef.current) {
+          autoPlayTriggeredRef.current = true;
+          onAutoNext();
+        }
+        return;
+      }
+
+      // Yenime / AniSrc standard PLAYER_EVENT bridge
+      if (data.type === "PLAYER_EVENT" && data.data && typeof data.data === "object") {
+        const pEvt = String(data.data.event || data.data.player_status || "");
+        const curT =
+          typeof data.data.currentTime === "number"
+            ? data.data.currentTime
+            : typeof data.data.player_progress === "number"
+            ? data.data.player_progress
+            : null;
+        if (pEvt === "play" || pEvt === "playing" || pEvt === "seeked" || pEvt === "loadedmetadata") {
+          connection.reportPlaybackActive();
+        }
+        if ((pEvt === "timeupdate" || pEvt === "playing") && curT !== null) {
+          if (curT > 0.5) connection.reportPlaybackActive();
+          if (onProgress) onProgress(curT);
+        }
+        if (pEvt === "ended" || pEvt === "completed") {
+          if (onAutoNext && !autoPlayTriggeredRef.current) {
+            autoPlayTriggeredRef.current = true;
+            onAutoNext();
           }
         }
       }
